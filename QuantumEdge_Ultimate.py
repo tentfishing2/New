@@ -5356,6 +5356,7 @@ class NetBars(QWidget):
 
     def set_nets(self, nets):
         self.nets = nets or []
+        self.setMinimumHeight(self.ROW * max(4, len(self.nets)))
         self.update()
 
     def paintEvent(self, e):
@@ -5607,7 +5608,7 @@ class QuantumBot(QMainWindow):
         self.rebuild_pairs_list()
         for name, ms, fn in (('clock_timer', 1000, self.update_clock), ('stats_timer', 3000, self.update_stats),
                              ('cleaner', 1000, self.clean_signals), ('intel_timer', 2500, self.update_intel),
-                             ('nn_timer', 2000, self.update_nn)):
+                             ('nn_timer', 2000, self.update_nn), ('ai_timer', 1500, self.update_ai_board)):
             t = QTimer(self)
             t.timeout.connect(fn)
             t.start(ms)
@@ -5647,6 +5648,7 @@ class QuantumBot(QMainWindow):
         self.display = SignalDisplay(self.signal_manager)
         self.display.setMinimumHeight(250)
         centre.addWidget(self.display, 5)
+        centre.addWidget(self._build_ai_board(), 3)
         self._build_chart_card()
         self.bottom_box = QWidget()                 # в компактном режиме карточки переезжают сюда
         self.bottom_lay = QHBoxLayout(self.bottom_box)
@@ -5727,6 +5729,7 @@ class QuantumBot(QMainWindow):
             self.worker.set_focus(self.current_symbol, self.timeframe_combo.currentText())
         self.statusBar().showMessage('Нейросети включены: обучение на истории выбранной пары…' if on else 'Нейросети выключены')
         self.update_nn()
+        self.update_ai_board()
 
     def _on_ai_mode(self, on):
         self.ai_mode = bool(on)
@@ -5749,6 +5752,7 @@ class QuantumBot(QMainWindow):
         self.statusBar().showMessage(msg)
         self.refresh_display()
         self.update_nn()
+        self.update_ai_board()
 
     def _ai_timeout(self):
         if self._manual_busy and self.ai_mode:
@@ -5771,10 +5775,12 @@ class QuantumBot(QMainWindow):
         ai = out.get('ai') or {}
         verdict = out.get('verdict') or {}
         if ai.get('errors'):
-            res['notes'] = list(res.get('notes') or []) + [f'{len(ai["errors"])} сетей не ответило'][:2]
+            res['notes'] = (list(res.get('notes') or []) +
+                            [f'{len(ai["errors"])} из {len(ai["errors"]) + len(ai["nets"])} сетей не ответило'])[:2]
         if cur:
             self.update_analytics(None)
             self.update_nn()
+        self.update_ai_board()
         bid = self.real_time_data.get(sym, {}).get('bid', res['price'])
         if res['signal'] != 'NEUTRAL':
             data = self.signal_manager.add_signal(sym, tf, res, force=True)
@@ -5807,7 +5813,7 @@ class QuantumBot(QMainWindow):
                 return
             self._manual_busy = True
             self.analyze_btn.setEnabled(False)
-            self.analyze_btn.setText('ОПРОШИВАЮ СЕТИ…')
+            self.analyze_btn.setText('ОПРАШИВАЮ СЕТИ…')
             self.display.show_message(sym, 'ИИ-анализ…',
                                       'Отправляю снимок рынка в нейросети (облачные GPT + локальные сети), собираю голоса…')
             self.ai_worker = AIWorker(self.feed, self.nn, self.cloud, sym, tf)
@@ -5869,6 +5875,7 @@ class QuantumBot(QMainWindow):
         self.last_results[(sym, tf)] = res
         if cur:
             self.update_analytics(res)
+            self.update_ai_board()
         extra = self._manual_extra(res, out.get('mtf') or [], out.get('nn'), out.get('nn_state'))
         res['reasons'] = (extra + list(res.get('reasons') or []))[:5]
         bid = self.real_time_data.get(sym, {}).get('bid', 0)
@@ -6130,6 +6137,130 @@ class QuantumBot(QMainWindow):
         self.pairs_count.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.pairs_count)
         return card
+
+    # --- центральная карточка «ИИ НЕЙРОСЕТИ»: голоса всех сетей + сводка ---
+    def _build_ai_board(self):
+        self.ai_status = mono_label('ОЖИДАНИЕ', 10, C['tx3'], False)
+        card, lay = make_card('ИИ НЕЙРОСЕТИ', self.ai_status, margins=(16, 12, 16, 14), spacing=10)
+        self.ai_board = card
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        self.ai_nets = NetBars()
+        body.addWidget(self.ai_nets, 3)
+        col = QGridLayout()
+        col.setHorizontalSpacing(10)
+        col.setVerticalSpacing(8)
+        self.tile_ai_verdict = ContextTile('ВЕРДИКТ СЕТЕЙ')
+        self.tile_ai_verdict.setToolTip('Итог взвешенного голосования всех нейросетей ансамбля.')
+        self.tile_ai_count = ContextTile('СЕТЕЙ АКТИВНО')
+        self.tile_ai_count.setToolTip('Сколько сетей дали направленный голос из всех опрошенных.')
+        self.tile_ai_when = ContextTile('ПОСЛЕДНИЙ АНАЛИЗ')
+        self.tile_ai_when.setToolTip('Время последнего опроса сетей по выбранной паре и таймфрейму.')
+        self.tile_ai_mode = ContextTile('РЕЖИМ')
+        self.tile_ai_mode.setToolTip('ЧИСТЫЙ ИИ — анализируют только нейросети.\nСОВЕТНИК — нейросети помогают основным модулям.')
+        col.addWidget(self.tile_ai_verdict, 0, 0)
+        col.addWidget(self.tile_ai_count, 0, 1)
+        col.addWidget(self.tile_ai_when, 1, 0)
+        col.addWidget(self.tile_ai_mode, 1, 1)
+        col.setRowStretch(2, 1)
+        body.addLayout(col, 2)
+        lay.addLayout(body, 1)
+        return card
+
+    def _ai_local_votes(self, key):
+        """Голоса локальных сетей (MLP/ESN/ELM) для выбранной пары."""
+        out = []
+        pr = self.nn.last.get(key)
+        if pr and pr.get('state') == 'ok':
+            for nt in pr.get('nets') or []:
+                if nt.get('active'):
+                    out.append({'label': nt['label'], 'w': 0.8,
+                                'dir': 1 if nt['p'] >= 0.5 else -1,
+                                'conf': max(0.05, min(0.9, abs(nt['p'] - 0.5) * 2)),
+                                'reasons': [], 'kind': 'local'})
+        return out
+
+    @staticmethod
+    def _ai_bar(v):
+        conf = max(0.0, min(1.0, float(v.get('conf', 0))))
+        d = v.get('dir', 0)
+        p = 0.5 + 0.5 * conf if d > 0 else 0.5 - 0.5 * conf if d < 0 else 0.5
+        return {'label': v.get('label', '?'), 'p': p, 'acc': conf, 'active': bool(d)}
+
+    def update_ai_board(self):
+        if not hasattr(self, 'ai_nets'):
+            return
+        sym, tf = self.current_symbol, self.timeframe_combo.currentText()
+        key = (sym, tf)
+        votes, errors, updated = [], [], '—'
+        try:
+            if self.ai_mode:
+                self.tile_ai_mode.set('ЧИСТЫЙ ИИ', 'остальные системы отключены', C['cyan'])
+                ai = self.cloud.last.get(key)
+                if ai:
+                    votes.extend(ai.get('nets') or [])
+                    errors = ai.get('errors') or []
+                    updated = datetime.fromtimestamp(ai.get('at', time.time())).strftime('%H:%M:%S')
+                votes.extend(self._ai_local_votes(key))
+                if self._manual_busy:
+                    self.ai_status.setText('ОПРАШИВАЮ СЕТИ…')
+                    self.ai_status.setStyleSheet(f'color: {C["cyan"]};')
+                elif votes:
+                    self.ai_status.setText('ОБНОВЛЕНО ' + updated)
+                    self.ai_status.setStyleSheet(f'color: {C["tx3"]};')
+                else:
+                    self.ai_status.setText('ОЖИДАНИЕ АНАЛИЗА — НАЖМИТЕ «АНАЛИЗИРОВАТЬ РЫНОК»')
+                    self.ai_status.setStyleSheet(f'color: {C["tx3"]};')
+            else:
+                self.tile_ai_mode.set('СОВЕТНИК', 'нейросети помогают 22 модулям', C['gold'])
+                if self.nn.enabled:
+                    votes.extend(self._ai_local_votes(key))
+                res = self.last_results.get(key)
+                ml = (res or {}).get('ml') or {}
+                if ml.get('state') == 'ok':
+                    votes.append({'label': 'ML-модель', 'w': 1.0,
+                                  'dir': 1 if ml['p_up'] > ml['p_dn'] else -1,
+                                  'conf': min(0.9, max(0.05, abs(ml['p_up'] - ml['p_dn']) * 2)),
+                                  'reasons': [], 'kind': 'local'})
+                if not self.nn.enabled:
+                    self.ai_status.setText('ВКЛЮЧИТЕ «НЕЙРОСЕТИ» ИЛИ «ЧИСТЫЙ ИИ»')
+                    self.ai_status.setStyleSheet(f'color: {C["tx3"]};')
+                elif votes:
+                    self.ai_status.setText('ГОЛОСА СЕТЕЙ · LIVE')
+                    self.ai_status.setStyleSheet(f'color: {C["buy"]};')
+                elif self.nn.status(key) == 'training':
+                    self.ai_status.setText('ОБУЧЕНИЕ ЛОКАЛЬНЫХ СЕТЕЙ…')
+                    self.ai_status.setStyleSheet(f'color: {C["cyan"]};')
+                else:
+                    self.ai_status.setText('СЕТИ ГОТОВЯТСЯ — ЖДЁМ ДАННЫХ')
+                    self.ai_status.setStyleSheet(f'color: {C["tx3"]};')
+
+            if votes:
+                verdict = aggregate_ai_votes(votes, None)
+                n_act = sum(1 for v in votes if v.get('dir'))
+                if verdict['dir'] > 0:
+                    pct = verdict['p_up'] * 100
+                    self.tile_ai_verdict.set(f'▲ ВВЕРХ {pct:.0f}%', f'класс {verdict["grade"]}', C['buy'])
+                elif verdict['dir'] < 0:
+                    pct = (1 - verdict['p_up']) * 100
+                    self.tile_ai_verdict.set(f'▼ ВНИЗ {pct:.0f}%', f'класс {verdict["grade"]}', C['sell'])
+                elif verdict['state'] == 'no_quorum':
+                    self.tile_ai_verdict.set('● БЕЗ КВОРУМА', 'мало голосов сетей', C['warn'])
+                else:
+                    self.tile_ai_verdict.set('● НЕЙТРАЛЬНО', 'консенсуса нет', C['tx3'])
+                ec = ' · ошибки: ' + str(len(errors)) if errors else ''
+                self.tile_ai_count.set(f'{n_act} / {len(votes)}', 'дали направление' + ec,
+                                       C['cyan'] if n_act else C['tx3'])
+                self.ai_nets.set_nets([self._ai_bar(v) for v in votes])
+            else:
+                self.tile_ai_verdict.set('—', 'нет данных', C['tx3'])
+                self.tile_ai_count.set('0 / 0', 'сети не отвечали', C['tx3'])
+                self.ai_nets.set_nets([])
+            self.tile_ai_when.set(updated, f'{sym or "—"} · {tf}', C['tx'] if updated != '—' else C['tx3'])
+            tip = ('\n'.join(errors[:4]) if errors else 'Ошибок опроса нет')
+            self.tile_ai_count.setToolTip(tip)
+        except Exception as e:
+            logger.debug(f'ai board: {e}')
 
     # --- сервисные объекты прежнего графика (блок «Котировки» удалён) ---
     def _build_chart_card(self):
@@ -6456,6 +6587,7 @@ class QuantumBot(QMainWindow):
             return
         if is_cur:
             self.update_analytics(res)
+            self.update_ai_board()
         if res['signal'] != 'NEUTRAL':
             data = self.signal_manager.add_signal(sym, tf, res)
             if data:
