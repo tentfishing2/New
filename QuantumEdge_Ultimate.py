@@ -4227,7 +4227,8 @@ class BiasBar(QWidget):
 
 class ModuleGrid(QWidget):
     """Карта голосов 15 модулей анализа"""
-    COLS, ROW_H, GAP = 4, 27, 5
+    COLS, GAP = 4, 6
+    ROW_MIN = 22
 
     def __init__(self):
         super().__init__()
@@ -4235,14 +4236,17 @@ class ModuleGrid(QWidget):
         self.states = {n: 0 for n in self.names}
         self.weights = {}
         rows = math.ceil(len(self.names) / self.COLS)
-        self.setFixedHeight(rows * self.ROW_H + (rows - 1) * self.GAP)
+        self.setMinimumHeight(rows * self.ROW_MIN + (rows - 1) * self.GAP)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def set_compact(self, on):
-        self.ROW_H, self.GAP = (24, 4) if on else (27, 5)
+        self.GAP = 4 if on else 6
         self.COLS = 4
-        rows = math.ceil(len(self.names) / self.COLS)
-        self.setFixedHeight(rows * self.ROW_H + (rows - 1) * self.GAP)
         self.update()
+
+    def _row_h(self):
+        rows = max(1, math.ceil(len(self.names) / self.COLS))
+        return max(float(self.ROW_MIN), (self.height() - (rows - 1) * self.GAP) / rows)
 
     def set_states(self, states, weights=None):
         self.states = {n: states.get(n, 0) for n in self.names}
@@ -4251,8 +4255,9 @@ class ModuleGrid(QWidget):
 
     def _hit(self, pos):
         cw = (self.width() - (self.COLS - 1) * self.GAP) / self.COLS
+        row_h = self._row_h()
         c = int(pos.x() // (cw + self.GAP))
-        r = int(pos.y() // (self.ROW_H + self.GAP))
+        r = int(pos.y() // (row_h + self.GAP))
         i = r * self.COLS + c
         return self.names[i] if 0 <= c < self.COLS and 0 <= i < len(self.names) else None
 
@@ -4278,16 +4283,24 @@ class ModuleGrid(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
         cw = (self.width() - (self.COLS - 1) * self.GAP) / self.COLS
+        row_h = self._row_h()
         f = ui_font(12, QFont.DemiBold)
         fm = QFontMetrics(f)
         for i, n in enumerate(self.names):
             r, c = divmod(i, self.COLS)
-            rect = QRectF(c * (cw + self.GAP), r * (self.ROW_H + self.GAP), cw, self.ROW_H)
+            rect = QRectF(c * (cw + self.GAP), r * (row_h + self.GAP), cw, row_h)
             st = self.states.get(n, 0)
             col = C['buy'] if st > 0 else C['sell'] if st < 0 else None
+            grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            if col:
+                grad.setColorAt(0, qc(col, 0.17))
+                grad.setColorAt(1, qc(col, 0.05))
+            else:
+                grad.setColorAt(0, qc(C['ov'], 0.05))
+                grad.setColorAt(1, qc(C['ov'], 0.01))
             p.setPen(QPen(qc(col, 0.45) if col else qc(C['line']), 1))
-            p.setBrush(qc(col, 0.10) if col else qc(C['ov'], 0.03))
-            p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+            p.setBrush(QBrush(grad))
+            p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 7, 7)
             p.setPen(Qt.NoPen)
             p.setBrush(qc(col) if col else qc(C['tx3'], 0.6))
             p.drawEllipse(QPointF(rect.left() + 10, rect.center().y()), 3, 3)
@@ -6089,6 +6102,46 @@ class QuantumBot(QMainWindow):
         lay.addLayout(tv)
         lay.addStretch()
 
+        # ИИ-СЕТИ: сколько нейросетей сейчас голосуют (обновляется ai_timer)
+        aip = QFrame()
+        self.ai_pill = aip
+        aip.setObjectName('pill')
+        al = QHBoxLayout(aip)
+        al.setContentsMargins(10, 6, 14, 6)
+        al.setSpacing(2)
+        self.ai_pill_led = LedDot(C['tx3'], 8)
+        al.addWidget(self.ai_pill_led)
+        ac = QVBoxLayout()
+        ac.setSpacing(0)
+        ac.addWidget(caption('ИИ-СЕТИ', px=9))
+        self.ai_pill_val = QLabel('—')
+        self.ai_pill_val.setFont(ui_font(13, QFont.Bold))
+        self.ai_pill_val.setStyleSheet(f'color: {C["tx"]};')
+        ac.addWidget(self.ai_pill_val)
+        al.addLayout(ac)
+        aip.setToolTip('Сколько нейросетей сейчас дали направление (из всех активных).\n'
+                       'Облачные GPT + локальные сети (MLP, ESN, ELM) + ML-модель.')
+        lay.addWidget(aip)
+
+        # ДО ПЕРЕХОДА: мини-отсчёт до ближайшего открытия/закрытия сессии (обновляется ses_timer)
+        nxp = QFrame()
+        self.next_pill = nxp
+        nxp.setObjectName('pill')
+        nl = QHBoxLayout(nxp)
+        nl.setContentsMargins(10, 6, 14, 6)
+        nl.setSpacing(2)
+        ncv = QVBoxLayout()
+        ncv.setSpacing(0)
+        ncv.addWidget(caption('ДО ПЕРЕХОДА', px=9))
+        self.next_pill_val = QLabel('—')
+        self.next_pill_val.setFont(mono_font(13, True))
+        self.next_pill_val.setStyleSheet(f'color: {C["cyan"]};')
+        ncv.addWidget(self.next_pill_val)
+        nl.addLayout(ncv)
+        nxp.setToolTip('Ближайшее событие: открытие или закрытие торговой сессии.\n'
+                       'Полные данные — в карточке «ТОРГОВЫЕ СЕССИИ» ниже.')
+        lay.addWidget(nxp)
+
         sess = QFrame()
         self.sess_pill = sess
         sess.setObjectName('pill')
@@ -6330,6 +6383,20 @@ class QuantumBot(QMainWindow):
             self.tile_ai_when.set(updated, f'{sym or "—"} · {tf}', C['tx'] if updated != '—' else C['tx3'])
             tip = ('\n'.join(errors[:4]) if errors else 'Ошибок опроса нет')
             self.tile_ai_count.setToolTip(tip)
+            if hasattr(self, 'ai_pill_val'):
+                if votes:
+                    n_top = sum(1 for v in votes if v.get('dir'))
+                    self.ai_pill_val.setText(f'{n_top} / {len(votes)}')
+                    self.ai_pill_val.setStyleSheet(f'color: {C["cyan"] if n_top else C["tx2"]};')
+                    self.ai_pill_led.set_color(C['buy'] if n_top else C['tx3'])
+                elif self.ai_mode and self._manual_busy:
+                    self.ai_pill_val.setText('ОПРОС…')
+                    self.ai_pill_val.setStyleSheet(f'color: {C["cyan"]};')
+                    self.ai_pill_led.set_color(C['cyan'])
+                else:
+                    self.ai_pill_val.setText('ОЖИДАНИЕ')
+                    self.ai_pill_val.setStyleSheet(f'color: {C["tx3"]};')
+                    self.ai_pill_led.set_color(C['tx3'])
         except Exception as e:
             logger.debug(f'ai board: {e}')
 
@@ -6425,6 +6492,17 @@ class QuantumBot(QMainWindow):
                 self.tile_ses_left.set('—', 'нет данных', C['tx3'])
                 self.ses_next.setText('')
             self.ses_updated.setText(datetime.now().strftime('ОБНОВЛЕНО %H:%M:%S'))
+            if hasattr(self, 'next_pill_val'):
+                if events:
+                    t0, kind0, name0 = events[0]
+                    keys = {n: k for k, n, *_ in SESSIONS}
+                    k0 = keys.get(name0, '')
+                    self.next_pill_val.setText(f'{k0} {fmt_hms(t0 - now)}')
+                    col = C['cyan'] if kind0 == 'open' else C['tx2']
+                    self.next_pill_val.setStyleSheet(f'color: {col};')
+                else:
+                    self.next_pill_val.setText('—')
+                    self.next_pill_val.setStyleSheet(f'color: {C["tx3"]};')
         except Exception as e:
             logger.debug(f'sessions: {e}')
 
@@ -6434,9 +6512,8 @@ class QuantumBot(QMainWindow):
         card, lay = make_card('КОНСЕНСУС МОДУЛЕЙ', self.cons_count, margins=(14, 10, 14, 10), spacing=10)
         self.bias = BiasBar()
         lay.addWidget(self.bias)
-        self.modules_grid = ModuleGrid()
-        lay.addWidget(self.modules_grid)
-        lay.addStretch()
+        self.modules_grid = ModuleGrid()          # растягивается на всю высоту блока
+        lay.addWidget(self.modules_grid, 1)
         return card
 
     # --- контекст ---
@@ -6559,6 +6636,8 @@ class QuantumBot(QMainWindow):
         self.sess_pill.setVisible(wide)
         self.conn_pill.setVisible(wide)
         self.mini_box.setVisible(not wide)
+        self.ai_pill.setVisible(not compact)
+        self.next_pill.setVisible(wide)
 
     def _set_compact(self, on):
         if on == self.compact:
