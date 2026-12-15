@@ -99,7 +99,7 @@ CONFIG = {
     'evidence_scale': 3.6,           # шкала насыщения свидетельств (меньше — больше сигналов)
     'conflict_weight': 0.85,         # насколько противоположные голоса гасят свидетельства
     'perf_prior': 6,                 # сглаживание оценки надёжности модулей
-    'scan_background': True,         # сканировать список пар в фоне (радар сигналов)
+    'scan_background': False,        # фон-скан отключён: анализ и сигналы — только по выбранной паре
     'scan_max_symbols': 30,
     'scan_per_cycle': 3,
     'min_aligned_modules': 2,
@@ -4356,7 +4356,7 @@ class ContextTile(QFrame):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 7, 10, 7)
-        lay.setSpacing(1)
+        lay.setSpacing(2)
         lay.addWidget(caption(title, px=10))
         self.val = QLabel('—')
         self.val.setFont(ui_font(17, QFont.Bold))
@@ -4368,11 +4368,33 @@ class ContextTile(QFrame):
         self.sub.setStyleSheet(f'color: {C["tx3"]};')
         self.sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(self.sub)
+        self._val_txt, self._sub_txt = '—', ''
 
     def set(self, value, sub='', color=None):
+        self._val_txt, self._sub_txt = value, sub
         self.val.setText(value)
         self.val.setStyleSheet(f'color: {color or C["tx"]};')
         self.sub.setText(sub)
+        self._refit()
+
+    def _refit(self):
+        """Текст не налезает: шрифт плавно уменьшается, длинный хвост — с «…»"""
+        w = max(30, self.width() - 20)
+        for lbl, txt, base, bold in ((self.val, self._val_txt, 17, True),
+                                     (self.sub, self._sub_txt, 11, False)):
+            px = base
+            f = ui_font(px, QFont.Bold if bold else QFont.Normal)
+            fm = QFontMetrics(f)
+            while px > 9 and fm.horizontalAdvance(txt) > w:
+                px -= 1
+                f = ui_font(px, QFont.Bold if bold else QFont.Normal)
+                fm = QFontMetrics(f)
+            lbl.setFont(f)
+            lbl.setText(fm.elidedText(txt, Qt.ElideRight, w) if fm.horizontalAdvance(txt) > w else txt)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._refit()
 
 
 class DockButton(QPushButton):
@@ -5774,20 +5796,26 @@ class QuantumBot(QMainWindow):
         lay.setSpacing(12)
         self.mode_tabs = SegTabs(['АВТО', 'РУЧНОЙ'], 0 if self.auto_mode else 1)
         self.mode_tabs.setFixedWidth(176)
-        self.mode_tabs.setToolTip('АВТО — программа сама сканирует рынок и выдаёт сигналы.\n'
-                                  'РУЧНОЙ — сигнал только по кнопке «Анализировать рынок».')
+        self.mode_tabs.setToolTip('АВТО — полный анализ выбранной пары идёт постоянно (22 модуля + нейросети + ML),\nсигналы появляются автоматически, кнопка анализа скрыта.\n'
+                                  'РУЧНОЙ — тот же полный анализ, но запускается кнопкой «АНАЛИЗИРОВАТЬ РЫНОК», которая появляется рядом.\n'
+                                  'В обоих режимах анализируется и озвучивается только выбранная валютная пара.')
         self.mode_tabs.changed.connect(self._on_mode)
         lay.addWidget(self.mode_tabs)
-        self.nn_switch = ToggleSwitch('НЕЙРОСЕТИ', self.nn.enabled,
-                                      'Комплекс из 4 бесплатных нейросетей (работают на вашем компьютере).\n'
-                                      'Учатся на истории выбранной пары, проверяются «вперёд» и голосуют вместе с остальными системами.')
+        self.nn_switch = ToggleSwitch('НЕЙРОСЕТИ', True,
+                                      'Локальный комплекс из 4 бесплатных нейросетей (MLP, ESN, ELM + ML-модель).\n'
+                                      'Работает всегда и скрыт из панели: сети постоянно учатся на истории выбранной пары\n'
+                                      'и голосуют в общем анализе. Управление ими не требуется.')
+        self.nn_switch.setChecked(True)
         self.nn_switch.toggled.connect(self._on_nn)
-        lay.addWidget(self.nn_switch)
-        self.ai_switch = ToggleSwitch('ЧИСТЫЙ ИИ', self.ai_mode,
-                                      'Режим чистого анализа нейросетями.\n'
-                                      'При включении все остальные системы отключаются: по кнопке «Анализировать рынок»\n'
-                                      'снимок рынка уходит в ансамбль нейросетей (облачные GPT + локальные сети),\n'
-                                      'их голоса сводятся в итоговый сигнал ↑/↓. Бесплатно, без API-ключа.')
+        self.nn_switch.hide()                       # нейросети включены постоянно, переключатель скрыт
+        self.ai_switch = ToggleSwitch('ИИ НЕЙРОСЕТИ', self.ai_mode,
+                                      'ОБЩИЙ тумблер ИИ + нейросети. Что в него входит:\n'
+                                      '• НЕЙРОСЕТИ (всегда включены, скрыты): 4 локальные сети — MLP, ESN, ELM + ML-модель,\n'
+                                      '  учатся на истории выбранной пары и голосуют постоянно.\n'
+                                      '• ИИ (облачные GPT, бесплатно и без API-ключа): 3 голоса через Pollinations.\n'
+                                      'ВЫКЛ — полный анализ: 22 модуля (RSI, MACD, объёмы…) + нейросети голосуют вместе.\n'
+                                      'ВКЛ — чистый ИИ: по кнопке «АНАЛИЗИРОВАТЬ РЫНОК» снимок рынка уходит в ансамбль\n'
+                                      'нейросетей (облачные GPT + локальные сети), их голоса сводятся в итоговый сигнал ↑/↓.')
         self.ai_switch.toggled.connect(self._on_ai_mode)
         lay.addWidget(self.ai_switch)
         lay.addStretch()
@@ -5798,14 +5826,23 @@ class QuantumBot(QMainWindow):
         self.analyze_btn.setMinimumWidth(210)
         self.analyze_btn.clicked.connect(self._on_analyze)
         lay.addWidget(self.analyze_btn)
+        self._update_controls()
         return bar
+
+    def _update_controls(self):
+        """Единая логика панели: АВТО — без кнопки; РУЧНОЙ и/или ИИ — кнопка появляется"""
+        self.analyze_btn.setVisible(self.ai_mode or not self.auto_mode)
+        self.nn_switch.setVisible(False)            # нейросети всегда включены — переключатель скрыт
+        if not self.nn.enabled:
+            self.nn.enabled = True
 
     def _on_mode(self, i):
         self.auto_mode = (i == 0)
         self.settings.setValue('mode', 'auto' if self.auto_mode else 'manual')
         self.worker.set_auto(self.auto_mode)
-        self.statusBar().showMessage('Режим АВТО: программа сама сканирует рынок и выдаёт сигналы' if self.auto_mode
-                                     else 'Режим РУЧНОЙ: сигнал выдаётся по кнопке «Анализировать рынок»')
+        self._update_controls()
+        self.statusBar().showMessage('Режим АВТО: полный анализ выбранной пары идёт постоянно, сигналы — автоматически' if self.auto_mode
+                                     else 'Режим РУЧНОЙ: нажмите «АНАЛИЗИРОВАТЬ РЫНОК» для полного анализа выбранной пары')
         self.refresh_display()
         self.update_stats()
 
@@ -5821,22 +5858,13 @@ class QuantumBot(QMainWindow):
     def _on_ai_mode(self, on):
         self.ai_mode = bool(on)
         self.settings.setValue('ai_on', 'true' if on else 'false')
-        self.mode_tabs.setEnabled(not on)
-        self.nn_switch.setEnabled(not on)
         if on:
-            self._prev_auto = self.auto_mode
-            if self.auto_mode:
-                self.auto_mode = False
-                self.worker.set_auto(False)
-            msg = ('ЧИСТЫЙ ИИ: остальные системы отключены. Нажмите «Анализировать рынок» — '
-                   'данные уйдут в нейросети и вернутся сигналом ↑/↓')
+            msg = ('ИИ НЕЙРОСЕТИ: полный анализ дополнен облачными GPT. Нажмите «АНАЛИЗИРОВАТЬ РЫНОК» — '
+                   'снимок рынка уйдёт в нейросети и вернётся сигналом ↑/↓')
         else:
-            if self._prev_auto and not self.auto_mode:
-                self.auto_mode = True
-                self.worker.set_auto(True)
-            self._prev_auto = None
-            msg = 'Обычный режим: работают все системы анализа'
+            msg = 'Полный анализ: 22 модуля + нейросети (включены постоянно). ИИ-опрос облачных сетей выключен'
         self.statusBar().showMessage(msg)
+        self._update_controls()
         self.refresh_display()
         self.update_nn()
         self.update_ai_board()
@@ -6014,9 +6042,6 @@ class QuantumBot(QMainWindow):
         self._build_central()
         self.setStatusBar(QStatusBar())
         self._build_statusbar()
-        if self.ai_mode:
-            self.mode_tabs.setEnabled(False)
-            self.nn_switch.setEnabled(False)
         self.tf_bar.set_current(tf)
         self.rebuild_pairs_list()
         self.symbol_label.setText(sym or '—')
@@ -6319,7 +6344,7 @@ class QuantumBot(QMainWindow):
         votes, errors, updated = [], [], '—'
         try:
             if self.ai_mode:
-                self.tile_ai_mode.set('ЧИСТЫЙ ИИ', 'остальные системы отключены', C['cyan'])
+                self.tile_ai_mode.set('ИИ НЕЙРОСЕТИ', 'ансамбль: облачные GPT + локальные сети', C['cyan'])
                 ai = self.cloud.last.get(key)
                 if ai:
                     votes.extend(ai.get('nets') or [])
@@ -6347,7 +6372,7 @@ class QuantumBot(QMainWindow):
                                   'conf': min(0.9, max(0.05, abs(ml['p_up'] - ml['p_dn']) * 2)),
                                   'reasons': [], 'kind': 'local'})
                 if not self.nn.enabled:
-                    self.ai_status.setText('ВКЛЮЧИТЕ «НЕЙРОСЕТИ» ИЛИ «ЧИСТЫЙ ИИ»')
+                    self.ai_status.setText('ВКЛЮЧИТЕ ТУМБЛЕР «ИИ НЕЙРОСЕТИ»')
                     self.ai_status.setStyleSheet(f'color: {C["tx3"]};')
                 elif votes:
                     self.ai_status.setText('ГОЛОСА СЕТЕЙ · LIVE')
@@ -6646,6 +6671,8 @@ class QuantumBot(QMainWindow):
         self.quick_box.setVisible(not on)
         self.top_lay.setSpacing(8 if on else 12)
         self.symbol_label.setFont(mono_font(22 if on else 26))
+        self.mode_tabs.setFixedWidth(150 if on else 176)
+        self.analyze_btn.setMinimumWidth(150 if on else 210)
         self.price_widget.set_compact(on)
         self.tf_bar.set_compact(on)
         self.modules_grid.set_compact(on)
@@ -6776,7 +6803,7 @@ class QuantumBot(QMainWindow):
             if data:
                 self.tracker.register(sym, tf, res)
                 self.radar[sym] = (data['type'], data['grade'])
-                if sym == self.current_symbol or data['grade'] in ('A', 'A+'):
+                if sym == self.current_symbol:      # звук — только по выбранной паре
                     self.sound_manager.play(data['type'], data['grade'])
                 self.rebuild_pairs_list()
                 if sym == self.current_symbol:
@@ -7000,7 +7027,6 @@ class QuantumBot(QMainWindow):
                          sp(f' ({perf["n"]})', C['tx3']))
         self.stats_label.setText(sp('   │   ', C['line2']).join(parts))
         ok = bool(getattr(self.feed, 'ok', False))
-        n_scan = len(getattr(self, 'scan_symbols', [])) if CONFIG['scan_background'] else 1
         if not ok:
             txt, col = 'НЕТ ПОДКЛЮЧЕНИЯ К MT5', C['sell']
         elif not market_open():
@@ -7008,7 +7034,7 @@ class QuantumBot(QMainWindow):
         elif not self.auto_mode:
             txt, col = 'РУЧНОЙ РЕЖИМ', C['cyan']
         else:
-            txt, col = f'СКАНИРОВАНИЕ  {n_scan} ПАР', C['buy']
+            txt, col = f'АВТОСЛЕЖЕНИЕ · {self.current_symbol or "—"}', C['buy']
         self.scan_led.set_color(col)
         self.scan_label.setText(txt)
         self.scan_label.setStyleSheet(f'color: {col};')
