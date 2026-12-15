@@ -4306,7 +4306,8 @@ class ModuleGrid(QWidget):
 class MetricBar(QWidget):
     def __init__(self, title):
         super().__init__()
-        self.setFixedHeight(40)
+        self.setMinimumHeight(46)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.title, self.text, self.frac, self.color = title, '—', 0.0, C['cyan']
 
     def set_value(self, text, frac, color):
@@ -4339,6 +4340,7 @@ class ContextTile(QFrame):
     def __init__(self, title):
         super().__init__()
         self.setObjectName('tile')
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(2)
@@ -4583,7 +4585,7 @@ class FitLabel(QLabel):
 
     def __init__(self, text=''):
         super().__init__(text)
-        self.base_px, self.min_px = 30, 15
+        self.base_px, self.min_px = 30, 24
         self.weight, self.spacing = QFont.Bold, 1.0
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
 
@@ -5655,16 +5657,10 @@ class QuantumBot(QMainWindow):
         self.cons_card = self._build_consensus_card()
         self.ctx_card = self._build_context_card()
         bl.addWidget(self.cons_card, 3)
-        bl.addWidget(self.ctx_card, 2)
+        bl.addWidget(self.ctx_card, 3)
         centre.addWidget(bottom, 3)
-        self._build_ai_board()                      # карточка ИИ живёт во вкладке правой панели
+        self._build_ai_board()                      # карточка ИИ — первый блок правой панели
         self._build_chart_card()
-        self.bottom_box = QWidget()                 # в компактном режиме карточки переезжают сюда
-        self.bottom_lay = QHBoxLayout(self.bottom_box)
-        self.bottom_lay.setContentsMargins(0, 0, 0, 0)
-        self.bottom_lay.setSpacing(10)
-        centre.addWidget(self.bottom_box)
-        self.bottom_box.hide()
         row.addLayout(centre, 1)
 
         right = QVBoxLayout()
@@ -5681,7 +5677,7 @@ class QuantumBot(QMainWindow):
         self.right_scroll.setFrameShape(QFrame.NoFrame)
         self.right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.right_scroll.setWidget(rw)
-        self.right_scroll.setFixedWidth(344)
+        self.right_scroll.setFixedWidth(322)
         row.addWidget(self.right_scroll)
 
         mid.addLayout(row, 1)
@@ -6282,38 +6278,13 @@ class QuantumBot(QMainWindow):
         lay = QVBoxLayout(panel)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
-        self.side_tabs = SegTabs(['ИИ СЕТИ', 'ВРЕМЯ И ПАРЫ', 'НЕЙРОСЕТИ'])
-        lay.addWidget(self.side_tabs)
-        self.side_stack = QStackedWidget()
-        lay.addWidget(self.side_stack, 1)
-        page0 = QWidget()
-        self.analysis_lay = QBoxLayout(QBoxLayout.TopToBottom, page0)
-        self.analysis_lay.setContentsMargins(0, 0, 0, 0)
-        self.analysis_lay.setSpacing(10)
-        self.analysis_lay.addWidget(self.ai_board, 1)
-        self.intel_panel = IntelPanel()
+        lay.addWidget(self.ai_board, 2)               # блок 1: ИИ НЕЙРОСЕТИ
+        self.intel_panel = IntelPanel()               # блок 2: ВРЕМЯ И ПАРЫ
         self.intel_panel.pair_picked.connect(self.select_pair)
-        self.nn_panel = NNPanel()
-        for pg in (page0, self.intel_panel, self.nn_panel):
-            self.side_stack.addWidget(pg)
-        self.side_tabs.changed.connect(self._on_side_tab)
-        idx = int(self.settings.value('side_tab', 0) or 0)
-        self.side_tabs.set_current(idx)
-        self._on_side_tab(idx)
+        self.nn_panel = NNPanel()                     # блок 3: ЛОКАЛЬНЫЕ СЕТИ
+        lay.addWidget(self.intel_panel, 3)
+        lay.addWidget(self.nn_panel, 3)
         return panel
-
-    def _on_side_tab(self, i):
-        self.side_stack.setCurrentIndex(i)
-        for k in range(self.side_stack.count()):      # высоту задаёт только видимая вкладка
-            w = self.side_stack.widget(k)
-            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred if k == i else QSizePolicy.Ignored)
-        self.settings.setValue('side_tab', i)
-        if i == 0:
-            self.update_ai_board()
-        elif i == 1:
-            self.update_intel()
-        elif i == 2:
-            self.update_nn()
 
     # --- консенсус ---
     def _build_consensus_card(self):
@@ -6328,9 +6299,9 @@ class QuantumBot(QMainWindow):
 
     # --- контекст ---
     def _build_context_card(self):
-        card, lay = make_card('РЫНОЧНЫЙ КОНТЕКСТ')
+        card, lay = make_card('РЫНОЧНЫЙ КОНТЕКСТ', spacing=12)
         g = QGridLayout()
-        g.setSpacing(8)
+        g.setSpacing(10)
         self.tile_regime = ContextTile('РЕЖИМ РЫНКА')
         self.tile_htf = ContextTile('СТАРШИЙ ТФ')
         self.tile_session = ContextTile('ТОРГОВАЯ СЕССИЯ')
@@ -6343,7 +6314,7 @@ class QuantumBot(QMainWindow):
         g.addWidget(self.tile_htf, 0, 1)
         g.addWidget(self.tile_session, 1, 0)
         g.addWidget(self.tile_ml, 1, 1)
-        lay.addLayout(g)
+        lay.addLayout(g, 1)
         lay.addSpacing(2)
         self.m_adx = MetricBar('Сила тренда')
         self.m_er = MetricBar('Чистота движения')
@@ -6352,8 +6323,7 @@ class QuantumBot(QMainWindow):
         self.m_er.setToolTip('Доля «чистого» хода цены за 20 баров. Чем выше, тем меньше шума и откатов.')
         self.m_vol.setToolTip('Текущая волатильность относительно последних 100 баров.')
         for m in (self.m_adx, self.m_er, self.m_vol):
-            lay.addWidget(m)
-        lay.addStretch()
+            lay.addWidget(m, 1)
         return card
 
     # --- строка состояния ---
@@ -6437,6 +6407,7 @@ class QuantumBot(QMainWindow):
         self._set_compact(compact)
         if compact:
             self.watch_card.setFixedWidth(172)
+            self.right_scroll.setFixedWidth(296)
         else:
             self.watch_card.setFixedWidth(214 if w < 1420 else 250)
             self.right_scroll.setFixedWidth(322 if w < 1420 else 344)
@@ -6452,20 +6423,7 @@ class QuantumBot(QMainWindow):
     def _set_compact(self, on):
         if on == self.compact:
             return
-        self.compact = on
-        if on:                                        # правая колонка → под графиком
-            self.right_lay.removeWidget(self.side_panel)
-            self.bottom_lay.addWidget(self.side_panel, 1)
-            self.right_scroll.hide()
-            self.bottom_box.show()
-        else:
-            self.bottom_lay.removeWidget(self.side_panel)
-            self.right_lay.addWidget(self.side_panel, 1)
-            self.bottom_box.hide()
-            self.right_scroll.show()
-        self.analysis_lay.setDirection(QBoxLayout.LeftToRight if on else QBoxLayout.TopToBottom)
-        self.intel_panel.set_compact(on)
-        self.nn_panel.set_compact(on)
+        self.compact = on                                           # панель всегда в правой колонке
         self.quick_box.setVisible(not on)
         self.top_lay.setSpacing(8 if on else 12)
         self.symbol_label.setFont(mono_font(22 if on else 26))
@@ -6720,8 +6678,6 @@ class QuantumBot(QMainWindow):
                 word, wc = score_word(row_c['score'])
                 self.cond_label.setText(sp('УСЛОВИЯ  ', C['tx3'], True, False, 10) + sp(word, wc, True, False, 11) +
                                         sp(f"  {row_c['score'] * 100:.0f}%", wc, True, True, 11))
-            if self.side_stack.currentIndex() != 1:
-                return
             sc, src, prof = intel.scores(cur, utc) if cur else (None, '', None)
             wins, low = intel.best_windows(cur, utc) if cur else ([], [])
             pen, cautions = time_caution(utc)
@@ -6735,7 +6691,7 @@ class QuantumBot(QMainWindow):
             logger.debug(f'update_intel: {e}')
 
     def update_nn(self):
-        if not hasattr(self, 'nn_panel') or self.side_stack.currentIndex() != 2:
+        if not hasattr(self, 'nn_panel'):
             return
         try:
             sym, tf = self.current_symbol, self.timeframe_combo.currentText()
