@@ -5399,6 +5399,87 @@ class NetBars(QWidget):
                        f"{'▲' if v['p'] >= 0.5 else '▼'} {max(v['p'], 1 - v['p']) * 100:.0f}%")
 
 
+def fmt_hms(td):
+    """Интервал timedelta в строку ЧЧ:ММ:СС"""
+    s = max(0, int(td.total_seconds()))
+    h, m = divmod(s // 60, 60)
+    return f'{h:02d}:{m:02d}:{s % 60:02d}'
+
+
+def _sess_point(now_utc, zone, hour, day_shift=0):
+    """Момент hh:00 по местному времени зоны (со сдвигом на день) в UTC"""
+    if _ZI:
+        loc = now_utc.astimezone(_ZI[zone]) + timedelta(days=day_shift)
+        return loc.replace(hour=hour, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return (now_utc + timedelta(days=day_shift)).replace(hour=hour, minute=0, second=0, microsecond=0)
+
+
+class SessionStrip(QWidget):
+    """24-часовая шкала UTC: полосы торговых сессий, маркер текущего времени"""
+    LEFT, RIGHT_PAD, GAP = 86, 6, 4
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(88)
+        self.now = None
+        self.lanes = []
+
+    def set_data(self, now, lanes):
+        self.now, self.lanes = now, lanes
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        w, h = self.width(), self.height()
+        now = self.now or datetime.now(timezone.utc)
+        start = now - timedelta(hours=4)
+        span = timedelta(hours=24)
+
+        def x_of(t):
+            return self.LEFT + (t - start).total_seconds() / span.total_seconds() * (w - self.LEFT - self.RIGHT_PAD)
+
+        p.setFont(ui_font(10, QFont.Bold, 0.8))
+        hh = start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        while hh <= start + span:
+            x = x_of(hh)
+            p.setPen(QPen(qc(C['line'], 0.8), 1))
+            p.drawLine(QPointF(x, 16), QPointF(x, h - 2))
+            p.setPen(qc(C['tx3']))
+            p.drawText(QRectF(x - 18, 0, 36, 14), Qt.AlignCenter, f'{hh:%H}')
+            hh += timedelta(hours=2)
+        rows = len(self.lanes) or 4
+        rh = (h - 20 - (rows - 1) * self.GAP) / rows
+        y = 18
+        for ln in self.lanes:
+            p.setFont(ui_font(12, QFont.DemiBold))
+            p.setPen(qc(C['tx2']))
+            p.drawText(QRectF(0, y, self.LEFT - 8, rh), Qt.AlignLeft | Qt.AlignVCenter, ln['name'])
+            p.setPen(Qt.NoPen)
+            p.setBrush(qc(C['line2'], 0.35))
+            p.drawRoundedRect(QRectF(self.LEFT, y + rh / 2 - 3, w - self.LEFT - self.RIGHT_PAD, 6), 3, 3)
+            for o, c in ln['segs']:
+                x1, x2 = max(x_of(o), self.LEFT), min(x_of(c), w - self.RIGHT_PAD)
+                if x2 <= x1:
+                    continue
+                g = QLinearGradient(x1, 0, x2, 0)
+                g.setColorAt(0, qc(ln['color'], 0.55))
+                g.setColorAt(1, qc(ln['color'], 0.95))
+                p.setBrush(g)
+                p.drawRoundedRect(QRectF(x1, y + rh / 2 - 4, x2 - x1, 8), 4, 4)
+            y += rh + self.GAP
+        x_now = x_of(now)
+        if self.LEFT <= x_now <= w - self.RIGHT_PAD:
+            p.setPen(Qt.NoPen)
+            p.setBrush(qc(C['bg0'], 0.30))
+            p.drawRect(QRectF(self.LEFT, 14, max(0.0, x_now - self.LEFT), h - 14))
+            p.setPen(QPen(qc(C['tx']), 1.4))
+            p.drawLine(QPointF(x_now, 14), QPointF(x_now, h - 2))
+            p.setBrush(qc(C['tx']))
+            p.drawEllipse(QPointF(x_now, 14), 2.5, 2.5)
+
+
 class NNPanel(QWidget):
     """Вкладка «Нейросети»: вердикт, голоса четырёх сетей, главные причины — компактно"""
 
@@ -5610,7 +5691,8 @@ class QuantumBot(QMainWindow):
         self.rebuild_pairs_list()
         for name, ms, fn in (('clock_timer', 1000, self.update_clock), ('stats_timer', 3000, self.update_stats),
                              ('cleaner', 1000, self.clean_signals), ('intel_timer', 2500, self.update_intel),
-                             ('nn_timer', 2000, self.update_nn), ('ai_timer', 1500, self.update_ai_board)):
+                             ('nn_timer', 2000, self.update_nn), ('ai_timer', 1500, self.update_ai_board),
+                             ('ses_timer', 1000, self.update_sessions)):
             t = QTimer(self)
             t.timeout.connect(fn)
             t.start(ms)
@@ -5622,6 +5704,7 @@ class QuantumBot(QMainWindow):
         self.symbol_label.setText(self.current_symbol or '—')
         self.update_clock()
         self.update_stats()
+        self.update_sessions()
         self.dock(self.dock_mode)
         self._apply_responsive(self.width())
 
@@ -5650,35 +5733,21 @@ class QuantumBot(QMainWindow):
         self.display = SignalDisplay(self.signal_manager)
         self.display.setMinimumHeight(310)
         centre.addWidget(self.display, 5)
-        bottom = QWidget()                          # нижний блок: консенсус моделей + контекст
+        centre.addWidget(self._build_session_card(), 0)      # сессии + обратный отсчёт до перехода
+        bottom = QWidget()                          # нижний блок: консенсус + контекст + ИИ
         bl = QHBoxLayout(bottom)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(10)
         self.cons_card = self._build_consensus_card()
         self.ctx_card = self._build_context_card()
+        self._build_ai_board()
         bl.addWidget(self.cons_card, 3)
         bl.addWidget(self.ctx_card, 3)
-        centre.addWidget(bottom, 3)
-        self._build_ai_board()                      # карточка ИИ — первый блок правой панели
+        bl.addWidget(self.ai_board, 3)
+        centre.addWidget(bottom, 4)
         self._build_chart_card()
+        self._build_side_panel()                    # скрытые сервисные блоки (логика сохранена)
         row.addLayout(centre, 1)
-
-        right = QVBoxLayout()
-        self.right_lay = right
-        right.setSpacing(10)
-        right.setContentsMargins(0, 0, 0, 0)
-        self.side_panel = self._build_side_panel()
-        right.addWidget(self.side_panel, 1)
-        rw = QWidget()
-        rw.setObjectName('rightPane')
-        rw.setLayout(right)
-        self.right_scroll = QScrollArea()
-        self.right_scroll.setWidgetResizable(True)
-        self.right_scroll.setFrameShape(QFrame.NoFrame)
-        self.right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.right_scroll.setWidget(rw)
-        self.right_scroll.setFixedWidth(322)
-        row.addWidget(self.right_scroll)
 
         mid.addLayout(row, 1)
         body.addLayout(mid, 1)
@@ -6271,20 +6340,96 @@ class QuantumBot(QMainWindow):
         self.cond_label.setTextFormat(Qt.RichText)
         self.chart = TickChart()
 
-    # --- боковая панель с вкладками ---
+    # --- скрытые сервисные блоки: логика обновлений сохранена, интерфейс скрыт ---
     def _build_side_panel(self):
         panel = QWidget()
-        panel.setObjectName('sidePanel')
-        lay = QVBoxLayout(panel)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        lay.addWidget(self.ai_board, 2)               # блок 1: ИИ НЕЙРОСЕТИ
-        self.intel_panel = IntelPanel()               # блок 2: ВРЕМЯ И ПАРЫ
+        self.intel_panel = IntelPanel()
         self.intel_panel.pair_picked.connect(self.select_pair)
-        self.nn_panel = NNPanel()                     # блок 3: ЛОКАЛЬНЫЕ СЕТИ
-        lay.addWidget(self.intel_panel, 3)
-        lay.addWidget(self.nn_panel, 3)
+        self.nn_panel = NNPanel()
+        panel.hide()
         return panel
+
+    # --- торговые сессии: обратный отсчёт до перехода + шкала ---
+    def _build_session_card(self):
+        self.ses_updated = mono_label('', 11, C['tx3'], False)
+        card, lay = make_card('ТОРГОВЫЕ СЕССИИ', self.ses_updated, spacing=10)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.tile_ses_left = ContextTile('ДО БЛИЖАЙШЕГО ПЕРЕХОДА')
+        self.tile_ses_left.setToolTip('Обратный отсчёт до открытия или закрытия ближайшей торговой сессии (UTC).\nОтсчёт обновляется каждую секунду.')
+        self.tile_ses_left.val.setFont(mono_font(22))
+        self.tile_ses_open = ContextTile('СЕЙЧАС АКТИВНЫ')
+        self.tile_ses_open.setToolTip('Открытые сейчас торговые сессии. Пересечение двух сессий — самая активная ликвидность.')
+        self.tile_ses_state = ContextTile('РЫНОК')
+        self.tile_ses_state.setToolTip('Рынок открыт с воскресенья 17:00 до пятницы 17:00 по Нью-Йорку.')
+        for t in (self.tile_ses_left, self.tile_ses_open, self.tile_ses_state):
+            top.addWidget(t, 1)
+        lay.addLayout(top)
+        self.ses_strip = SessionStrip()
+        self.ses_strip.setToolTip('Шкала в UTC: цветные полосы — торговые сессии, вертикальная линия — текущее время.\nСидней 07–16, Токио 09–18, Лондон 08–17, Нью-Йорк 08–17 (местное время).')
+        lay.addWidget(self.ses_strip)
+        self.ses_next = QLabel()
+        self.ses_next.setTextFormat(Qt.RichText)
+        self.ses_next.setWordWrap(True)
+        self.ses_next.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        lay.addWidget(self.ses_next)
+        return card
+
+    def _session_data(self, now):
+        """Полосы сессий в UTC и отсортированный список ближайших переходов"""
+        lanes, events = [], []
+        colmap = {'SYD': C['acc2'], 'TOK': C['gold'], 'LON': C['cyan'], 'NY': C['buy']}
+        for key, name, zone, a, b in SESSIONS:
+            pts = sorted(_sess_point(now, zone, a, d) for d in (-1, 0, 1)) + \
+                  sorted(_sess_point(now, zone, b, d) for d in (-1, 0, 1))
+            pts.sort()
+            segs = [(pts[i], pts[i + 1]) for i in range(0, len(pts) - 1, 2) if pts[i + 1] > pts[i]]
+            lanes.append({'key': key, 'name': name, 'color': colmap[key], 'segs': segs})
+            for d in (-1, 0, 1):
+                events.append((_sess_point(now, zone, a, d), 'open', name))
+                events.append((_sess_point(now, zone, b, d), 'close', name))
+        events = [e for e in events if e[0] > now]
+        events.sort(key=lambda e: e[0])
+        return lanes, events
+
+    def update_sessions(self):
+        if not hasattr(self, 'ses_strip'):
+            return
+        try:
+            now = _as_utc(None)
+            lanes, events = self._session_data(now)
+            self.ses_strip.set_data(now, lanes)
+            names = {k: n for k, n, *_ in SESSIONS}
+            opened = open_sessions(now)
+            if market_open(now):
+                q = _QUALITY.get(frozenset(opened), 0.60)
+                self.tile_ses_state.set('ОТКРЫТ', f'ликвидность {q * 100:.0f}%',
+                                        C['buy'] if q >= 0.9 else C['gold'])
+            else:
+                self.tile_ses_state.set('ЗАКРЫТ', 'откроется через ' + fmt_hms(next_market_open() - now), C['warn'])
+            if opened:
+                act = ' + '.join(names[k] for k in ('SYD', 'TOK', 'LON', 'NY') if k in opened)
+                self.tile_ses_open.set(act, 'пересечение — лучшая ликвидность' if len(opened) > 1 else 'рабочая сессия',
+                                       C['cyan'])
+            else:
+                self.tile_ses_open.set('—', 'все сессии закрыты', C['tx3'])
+            if events:
+                t0, kind0, name0 = events[0]
+                self.tile_ses_left.set(fmt_hms(t0 - now), f'{name0} · {"открытие" if kind0 == "open" else "закрытие"}',
+                                       C['cyan'])
+                rows = []
+                for t, kind, name in events[:4]:
+                    word = 'открытие' if kind == 'open' else 'закрытие'
+                    rows.append(sp(f'{t:%H:%M} UTC', C['tx'], True, True, 13) + '  ' + sp(esc(name), C['tx']) +
+                                ' — ' + sp(word, C['tx2']) +
+                                sp('  ·  через ' + fmt_hms(t - now), C['cyan'] if kind == 'open' else C['tx3'], False, True, 12))
+                self.ses_next.setText(''.join(f'<div style="margin-top:4px">{r}</div>' for r in rows))
+            else:
+                self.tile_ses_left.set('—', 'нет данных', C['tx3'])
+                self.ses_next.setText('')
+            self.ses_updated.setText(datetime.now().strftime('ОБНОВЛЕНО %H:%M:%S'))
+        except Exception as e:
+            logger.debug(f'sessions: {e}')
 
     # --- консенсус ---
     def _build_consensus_card(self):
@@ -6403,14 +6548,12 @@ class QuantumBot(QMainWindow):
 
     # ---------- адаптивность ----------
     def _apply_responsive(self, w):
-        compact = w < 1330
+        compact = w < 1100
         self._set_compact(compact)
         if compact:
             self.watch_card.setFixedWidth(172)
-            self.right_scroll.setFixedWidth(296)
         else:
             self.watch_card.setFixedWidth(214 if w < 1420 else 250)
-            self.right_scroll.setFixedWidth(322 if w < 1420 else 344)
         wide = (not compact) and w >= 1440
         self.brand_box.setVisible(not compact)
         self.clock_box.setVisible(not compact)
@@ -6423,7 +6566,7 @@ class QuantumBot(QMainWindow):
     def _set_compact(self, on):
         if on == self.compact:
             return
-        self.compact = on                                           # панель всегда в правой колонке
+        self.compact = on
         self.quick_box.setVisible(not on)
         self.top_lay.setSpacing(8 if on else 12)
         self.symbol_label.setFont(mono_font(22 if on else 26))
