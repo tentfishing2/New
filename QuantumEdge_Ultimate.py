@@ -3501,14 +3501,14 @@ def esc(x):
     return _html.escape(str(x), quote=False)
 
 
-def caption(text, color=None, px=10):
+def caption(text, color=None, px=11):
     l = QLabel(text)
     l.setFont(ui_font(px, QFont.DemiBold, 1.6))
     l.setStyleSheet(f'color: {color or C["tx3"]};')
     return l
 
 
-def mono_label(text='', px=13, color=None, bold=True):
+def mono_label(text='', px=14, color=None, bold=True):
     l = QLabel(text)
     l.setFont(mono_font(px, bold))
     l.setStyleSheet(f'color: {color or C["tx"]};')
@@ -3548,7 +3548,7 @@ def make_card(title, right=None, margins=(16, 12, 16, 14), spacing=10):
     head = QHBoxLayout()
     head.setSpacing(8)
     acc = QLabel()
-    acc.setFixedSize(3, 11)
+    acc.setFixedSize(3, 13)
     acc.setStyleSheet(f'background: {C["cyan"]}; border-radius: 1px;')
     head.addWidget(acc)
     head.addWidget(caption(title, C['tx2']))
@@ -3776,7 +3776,7 @@ class ConfidenceRing(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedSize(240, 240)
+        self.setFixedSize(300, 300)
         self.target = 0.0
         self.disp = 0.0
         self.color = C['cyan']
@@ -4168,7 +4168,7 @@ class BiasBar(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(52)
+        self.setFixedHeight(66)
         self.share = 0.5
         self.disp = 0.5
         self.active = False
@@ -4193,17 +4193,17 @@ class BiasBar(QWidget):
         s = self.disp
         bp = int(round(s * 100)) if self.active else None
         sp_ = (100 - bp) if bp is not None else None
-        p.setFont(ui_font(10, QFont.Bold, 1.2))
+        p.setFont(ui_font(12, QFont.Bold, 1.2))
         p.setPen(qc(C['sell'] if self.active else C['tx3']))
-        p.drawText(QRectF(0, 0, w / 2, 16), Qt.AlignLeft | Qt.AlignVCenter, 'ПРОДАЖА')
+        p.drawText(QRectF(0, 0, w / 2, 18), Qt.AlignLeft | Qt.AlignVCenter, 'ПРОДАЖА')
         p.setPen(qc(C['buy'] if self.active else C['tx3']))
-        p.drawText(QRectF(w / 2, 0, w / 2, 16), Qt.AlignRight | Qt.AlignVCenter, 'ПОКУПКА')
-        p.setFont(mono_font(18))
+        p.drawText(QRectF(w / 2, 0, w / 2, 18), Qt.AlignRight | Qt.AlignVCenter, 'ПОКУПКА')
+        p.setFont(mono_font(22))
         p.setPen(qc(C['sell'] if self.active else C['tx3']))
-        p.drawText(QRectF(0, 14, w / 2, 22), Qt.AlignLeft | Qt.AlignVCenter, f'{sp_}%' if self.active else '—')
+        p.drawText(QRectF(0, 17, w / 2, 28), Qt.AlignLeft | Qt.AlignVCenter, f'{sp_}%' if self.active else '—')
         p.setPen(qc(C['buy'] if self.active else C['tx3']))
-        p.drawText(QRectF(w / 2, 14, w / 2, 22), Qt.AlignRight | Qt.AlignVCenter, f'{bp}%' if self.active else '—')
-        y, hh = 41, 6
+        p.drawText(QRectF(w / 2, 17, w / 2, 28), Qt.AlignRight | Qt.AlignVCenter, f'{bp}%' if self.active else '—')
+        y, hh = 54, 7
         if not self.active:
             p.setPen(Qt.NoPen)
             p.setBrush(qc(C['line2']))
@@ -4227,7 +4227,7 @@ class BiasBar(QWidget):
 
 class ModuleGrid(QWidget):
     """Карта голосов 15 модулей анализа"""
-    COLS, ROW_H, GAP = 3, 26, 6
+    COLS, ROW_H, GAP = 3, 32, 8
 
     def __init__(self):
         super().__init__()
@@ -4238,7 +4238,7 @@ class ModuleGrid(QWidget):
         self.setFixedHeight(rows * self.ROW_H + (rows - 1) * self.GAP)
 
     def set_compact(self, on):
-        self.ROW_H, self.GAP = (22, 4) if on else (26, 6)
+        self.ROW_H, self.GAP = (26, 5) if on else (32, 8)
         self.COLS = 4 if on else 3
         rows = math.ceil(len(self.names) / self.COLS)
         self.setFixedHeight(rows * self.ROW_H + (rows - 1) * self.GAP)
@@ -4278,7 +4278,7 @@ class ModuleGrid(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
         cw = (self.width() - (self.COLS - 1) * self.GAP) / self.COLS
-        f = ui_font(11, QFont.DemiBold)
+        f = ui_font(12, QFont.DemiBold)
         fm = QFontMetrics(f)
         for i, n in enumerate(self.names):
             r, c = divmod(i, self.COLS)
@@ -4306,7 +4306,7 @@ class ModuleGrid(QWidget):
 class MetricBar(QWidget):
     def __init__(self, title):
         super().__init__()
-        self.setFixedHeight(31)
+        self.setFixedHeight(40)
         self.title, self.text, self.frac, self.color = title, '—', 0.0, C['cyan']
 
     def set_value(self, text, frac, color):
@@ -4318,21 +4318,21 @@ class MetricBar(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
         w, h = self.width(), self.height()
-        p.setFont(ui_font(11, QFont.DemiBold))
+        p.setFont(ui_font(13, QFont.DemiBold))
         p.setPen(qc(C['tx2']))
-        p.drawText(QRectF(0, 0, w * 0.6, 18), Qt.AlignLeft | Qt.AlignVCenter, self.title)
-        p.setFont(mono_font(12))
+        p.drawText(QRectF(0, 0, w * 0.6, 22), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setFont(mono_font(14))
         p.setPen(qc(C['tx']))
-        p.drawText(QRectF(w * 0.4, 0, w * 0.6, 18), Qt.AlignRight | Qt.AlignVCenter, self.text)
+        p.drawText(QRectF(w * 0.4, 0, w * 0.6, 22), Qt.AlignRight | Qt.AlignVCenter, self.text)
         p.setPen(Qt.NoPen)
         p.setBrush(qc(C['line2'], 0.8))
-        p.drawRoundedRect(QRectF(0, h - 10, w, 4), 2, 2)
+        p.drawRoundedRect(QRectF(0, h - 13, w, 5), 2, 2)
         if self.frac > 0:
             g = QLinearGradient(0, 0, w, 0)
             g.setColorAt(0, qc(self.color, 0.45))
             g.setColorAt(1, qc(self.color))
             p.setBrush(g)
-            p.drawRoundedRect(QRectF(0, h - 10, w * self.frac, 4), 2, 2)
+            p.drawRoundedRect(QRectF(0, h - 13, w * self.frac, 5), 2, 2)
 
 
 class ContextTile(QFrame):
@@ -4340,16 +4340,16 @@ class ContextTile(QFrame):
         super().__init__()
         self.setObjectName('tile')
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(11, 8, 11, 8)
-        lay.setSpacing(1)
-        lay.addWidget(caption(title, px=9))
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(2)
+        lay.addWidget(caption(title, px=10))
         self.val = QLabel('—')
-        self.val.setFont(ui_font(14, QFont.Bold))
+        self.val.setFont(ui_font(17, QFont.Bold))
         self.val.setStyleSheet(f'color: {C["tx3"]};')
         self.val.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(self.val)
         self.sub = QLabel('')
-        self.sub.setFont(ui_font(10, QFont.Normal))
+        self.sub.setFont(ui_font(11, QFont.Normal))
         self.sub.setStyleSheet(f'color: {C["tx3"]};')
         self.sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(self.sub)
@@ -4629,14 +4629,14 @@ class SignalDisplay(QFrame):
 
     def _build(self):
         root = QHBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 18)
-        root.setSpacing(20)
+        root.setContentsMargins(26, 22, 26, 22)
+        root.setSpacing(24)
 
         c0 = QVBoxLayout()
         c0.setSpacing(10)
         self.ring = ConfidenceRing()
         c0.addWidget(self.ring, 0, Qt.AlignHCenter)
-        self.expiry_label = mono_label('', 12, C['tx3'])
+        self.expiry_label = mono_label('', 13, C['tx3'])
         self.expiry_label.setAlignment(Qt.AlignCenter)
         c0.addWidget(self.expiry_label)
         self.expiry_bar = QProgressBar()
@@ -4652,7 +4652,7 @@ class SignalDisplay(QFrame):
         c1.setSpacing(8)
         self.signal_text = FitLabel('ОЖИДАНИЕ СИГНАЛА')
         c1.addWidget(self.signal_text)
-        self.meta_label = mono_label('', 12, C['tx2'], False)
+        self.meta_label = mono_label('', 15, C['tx2'], False)
         self.meta_label.setWordWrap(True)
         self.meta_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         c1.addWidget(self.meta_label)
@@ -4670,7 +4670,7 @@ class SignalDisplay(QFrame):
         self.notes_label = QLabel()
         self.notes_label.setTextFormat(Qt.RichText)
         self.notes_label.setWordWrap(True)
-        self.notes_label.setMaximumHeight(40)
+        self.notes_label.setMaximumHeight(52)
         self.notes_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         c1.addWidget(self.notes_label)
         root.addLayout(c1, 1)
@@ -4688,7 +4688,7 @@ class SignalDisplay(QFrame):
                 "QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
                 f"stop:0 {C['bg2']}, stop:1 {C['bg1']}); border: 1px solid {C['line']}; border-radius: 14px; }}")
 
-    def _set_headline(self, text, color, px=34):
+    def _set_headline(self, text, color, px=44):
         self.signal_text.set_heading(text, color, px, QFont.Black if px > 30 else QFont.Bold, 1.0)
 
     def _set_badge(self, grade):
@@ -4698,7 +4698,7 @@ class SignalDisplay(QFrame):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         w = self.width()
-        self.ring.set_size(240 if w >= 900 else 214 if w >= 800 else 176)
+        self.ring.set_size(300 if w >= 1000 else 260 if w >= 860 else 216)
 
     def _set_expiry(self, text, frac, color):
         self.expiry_label.setText(text)
@@ -4710,9 +4710,9 @@ class SignalDisplay(QFrame):
 
     @staticmethod
     def _plain(title, lines):
-        out = [f'<div style="font-size:15px;color:{C["tx"]};font-weight:600">{title}</div>']
+        out = [f'<div style="font-size:18px;color:{C["tx"]};font-weight:600">{title}</div>']
         for ln in lines:
-            out.append(f'<div style="font-size:13px;margin-top:6px">{ln}</div>')
+            out.append(f'<div style="font-size:15px;margin-top:8px">{ln}</div>')
         return ''.join(out)
 
     # ---------- состояния ----------
@@ -4731,7 +4731,7 @@ class SignalDisplay(QFrame):
             self.signal_data = None
             self.show_waiting()
             self.ring.set_state(0, C['cyan'], 'ГОТОВНОСТЬ', True)
-            self._set_headline('ПОИСК НОВОГО СИГНАЛА', C['warn'], 22)
+            self._set_headline('ПОИСК НОВОГО СИГНАЛА', C['warn'], 28)
             self.meta_label.setText('Сигнал истёк · идёт поиск нового входа')
             self.body_caption.setText('ДИАГНОСТИКА')
             self.reasons_text.setText(self._plain('Сигнал истёк', [sp('Система анализирует рынок…', C['tx3'])]))
@@ -4749,22 +4749,22 @@ class SignalDisplay(QFrame):
         color = C['buy'] if typ == 'BUY' else C['sell']
         self._style_hero(color)
         self.ring.set_state(strength, color, 'УВЕРЕННОСТЬ', False)
-        self._set_headline(('▲  ПОКУПКА' if typ == 'BUY' else '▼  ПРОДАЖА'), color, 36)
+        self._set_headline(('▲  ПОКУПКА' if typ == 'BUY' else '▼  ПРОДАЖА'), color, 46)
         self._set_badge(grade)
         self.meta_label.setText(f"{data['symbol']}  ·  {data['tf']}  ·  {data['timestamp_str']}  ·  вход {data['price']:.{digits}f}")
         self.body_caption.setText('ОБОСНОВАНИЕ СИГНАЛА')
         rows = []
         for i, r in enumerate(data['reasons'][:5], 1):
             rows.append(
-                f'<tr><td style="padding:3px 12px 3px 0;color:{color}">{sp(f"{i:02d}", color, True, True, 12)}</td>'
-                f'<td style="padding:3px 0;color:{C["tx"]};font-size:14px">{esc(r)}</td></tr>')
+                f'<tr><td style="padding:5px 14px 5px 0;color:{color}">{sp(f"{i:02d}", color, True, True, 15)}</td>'
+                f'<td style="padding:5px 0;color:{C["tx"]};font-size:17px">{esc(r)}</td></tr>')
         self.reasons_text.setText(f'<table cellspacing="0" cellpadding="0">{"".join(rows)}</table>')
         notes = data.get('notes') or []
         if notes:
             parts = []
             for n in notes:
                 good = 'подтверждает' in n
-                parts.append(sp('● ' + esc(n), C['buy'] if good else C['warn'], False, False, 12))
+                parts.append(sp('● ' + esc(n), C['buy'] if good else C['warn'], False, False, 14))
             self.notes_label.setText('&nbsp;&nbsp;&nbsp;'.join(parts))
         else:
             self.notes_label.setText('')
@@ -4777,7 +4777,7 @@ class SignalDisplay(QFrame):
         pct = int(min(lean['pct'] * 100, 100))
         ring_col = C['buy'] if lean['dir'] > 0 else C['sell'] if lean['dir'] < 0 else C['cyan']
         self.ring.set_state(min(lean['pct'], 1.0), ring_col, 'ГОТОВНОСТЬ', True)
-        self._set_headline('ОЖИДАНИЕ СИГНАЛА', C['tx2'], 24)
+        self._set_headline('ОЖИДАНИЕ СИГНАЛА', C['tx2'], 30)
         price = res.get('price') or bid
         self.meta_label.setText(f"{symbol}  ·  {tf}" + (f"  ·  {price:.{digits}f}" if price else ''))
         self.body_caption.setText('ДИАГНОСТИКА РЫНКА')
@@ -4808,33 +4808,33 @@ class SignalDisplay(QFrame):
         self.body_caption.setText('ОБОСНОВАНИЕ')
         if d == 0:
             self.ring.set_state(0, C['cyan'], 'УВЕРЕННОСТЬ', False)
-            self._set_headline('НЕТ НАПРАВЛЕНИЯ', C['tx2'], 24)
+            self._set_headline('НЕТ НАПРАВЛЕНИЯ', C['tx2'], 30)
             self.reasons_text.setText(self._plain('Системы не нашли подтверждений',
                                                   [sp('Дождитесь формирования свечи или выберите другой таймфрейм.', C['tx3'])]))
             return
         color = C['buy'] if d > 0 else C['sell']
         self.ring.set_state(min(pct, 1.0), color, 'УВЕРЕННОСТЬ', False)
         if block:
-            self._set_headline('ВХОД НЕ РЕКОМЕНДУЕТСЯ', C['warn'], 22)
+            self._set_headline('ВХОД НЕ РЕКОМЕНДУЕТСЯ', C['warn'], 28)
             self._set_badge('ЗАПРЕТ')
         else:
-            self._set_headline(('▲  ВВЕРХ' if d > 0 else '▼  ВНИЗ'), color, 32)
+            self._set_headline(('▲  ВВЕРХ' if d > 0 else '▼  ВНИЗ'), color, 42)
             self._set_badge('СЛАБЫЙ')
         rows = []
         for i, r in enumerate((res.get('reasons') or [])[:5], 1):
-            rows.append(f'<tr><td style="padding:3px 12px 3px 0">{sp(f"{i:02d}", color, True, True, 12)}</td>'
-                        f'<td style="padding:3px 0;color:{C["tx"]};font-size:14px">{esc(r)}</td></tr>')
+            rows.append(f'<tr><td style="padding:5px 14px 5px 0">{sp(f"{i:02d}", color, True, True, 15)}</td>'
+                        f'<td style="padding:5px 0;color:{C["tx"]};font-size:17px">{esc(r)}</td></tr>')
         self.reasons_text.setText(f'<table cellspacing="0" cellpadding="0">{"".join(rows)}</table>')
         if block:
-            self.notes_label.setText(sp('■ ' + esc(block) + f" · перевес {'вверх' if d > 0 else 'вниз'} {pct * 100:.0f}%", C['warn'], True, False, 12))
+            self.notes_label.setText(sp('■ ' + esc(block) + f" · перевес {'вверх' if d > 0 else 'вниз'} {pct * 100:.0f}%", C['warn'], True, False, 14))
         else:
             thr = CONFIG['min_confidence'] * 100
-            self.notes_label.setText(sp(f"● уверенность {pct * 100:.0f}% ниже порога входа {thr:.0f}% — вход по этому сигналу рискованный", C['warn'], False, False, 12))
+            self.notes_label.setText(sp(f"● уверенность {pct * 100:.0f}% ниже порога входа {thr:.0f}% — вход по этому сигналу рискованный", C['warn'], False, False, 14))
 
     def show_message(self, symbol, title, body):
         self.show_waiting()
         self.ring.set_state(0, C['cyan'], 'ГОТОВНОСТЬ', True)
-        self._set_headline('ОЖИДАНИЕ СИГНАЛА', C['tx2'], 24)
+        self._set_headline('ОЖИДАНИЕ СИГНАЛА', C['tx2'], 30)
         self.meta_label.setText(symbol)
         self.body_caption.setText('СОСТОЯНИЕ')
         self.reasons_text.setText(self._plain(title, [sp(body, C['tx2'])]))
@@ -4883,21 +4883,21 @@ QPushButton#tfBtn { background: transparent; color: @tx2; border: none; border-r
     font-weight: 700; font-size: 12px; min-width: 34px; max-width: 34px; min-height: 26px; max-height: 26px; }
 QPushButton#tfBtn:hover { color: @tx; background: @ov/0.07; }
 QPushButton#tfBtn:checked { color: @on_acc; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @cyan, stop:1 @acc2); }
-QPushButton#segBtn { background: transparent; color: @tx2; border: none; border-radius: 6px;
-    font-weight: 700; font-size: 11px; min-height: 26px; max-height: 26px; padding: 0 8px; }
+QPushButton#segBtn { background: transparent; color: @tx2; border: none; border-radius: 7px;
+    font-weight: 700; font-size: 13px; min-height: 30px; max-height: 30px; padding: 0 10px; }
 QPushButton#segBtn:hover { color: @tx; background: @ov/0.07; }
 QPushButton#segBtn:checked { color: @on_acc; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @cyan, stop:1 @acc2); }
 
 QPushButton#chip { background: @ov/0.04; color: @tx2; border: 1px solid @line; border-radius: 7px;
-    padding: 7px 4px; font-weight: 700; font-size: 11px; }
+    padding: 8px 5px; font-weight: 700; font-size: 12px; }
 QPushButton#chip:hover { color: @cyan; border-color: @cyan/0.55; background: @cyan/0.08; }
 QPushButton#chip:pressed { background: @cyan/0.16; }
 QPushButton#primary { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @cyan, stop:1 @acc2); color: @on_acc;
-    border: none; border-radius: 9px; padding: 0 18px; font-weight: 800; font-size: 12px; }
+    border: none; border-radius: 10px; padding: 0 24px; font-weight: 800; font-size: 14px; }
 QPushButton#primary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @acc2, stop:1 @cyan); }
 QPushButton#primary:disabled { background: @line2; color: @tx3; }
 QPushButton#action { background: @cyan/0.12; color: @cyan; border: 1px solid @cyan/0.5; border-radius: 8px;
-    padding: 8px 12px; font-weight: 700; font-size: 12px; }
+    padding: 9px 14px; font-weight: 700; font-size: 13px; }
 QPushButton#action:hover { background: @cyan/0.22; }
 
 QProgressBar { background: @ov/0.08; border: none; border-radius: 2px; }
@@ -5295,8 +5295,8 @@ class ToggleSwitch(QWidget):
         super().__init__()
         self.text, self.on = text, bool(checked)
         self.k = 1.0 if self.on else 0.0
-        self.setFixedHeight(30)
-        self.setFixedWidth(60 + QFontMetrics(ui_font(11, QFont.Bold, 1.0)).horizontalAdvance(text))
+        self.setFixedHeight(34)
+        self.setFixedWidth(68 + QFontMetrics(ui_font(13, QFont.Bold, 1.0)).horizontalAdvance(text))
         self.setCursor(Qt.PointingHandCursor)
         if tip:
             self.setToolTip(tip)
@@ -5326,7 +5326,7 @@ class ToggleSwitch(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
         h = self.height()
-        tr = QRectF(1, h / 2 - 11, 40, 22)
+        tr = QRectF(1, h / 2 - 12, 44, 24)
         g = QLinearGradient(tr.left(), 0, tr.right(), 0)
         if self.on:
             g.setColorAt(0, qc(C['cyan']))
@@ -5336,18 +5336,18 @@ class ToggleSwitch(QWidget):
             g.setColorAt(1, qc(C['line2']))
         p.setPen(QPen(qc(C['cyan'], 0.5 if self.on else 0.0), 1))
         p.setBrush(g)
-        p.drawRoundedRect(tr, 11, 11)
+        p.drawRoundedRect(tr, 12, 12)
         p.setPen(Qt.NoPen)
         p.setBrush(qc(C['on_acc'] if self.on else C['tx2']))
-        p.drawEllipse(QPointF(tr.left() + 11 + 18 * self.k, tr.center().y()), 8, 8)
-        p.setFont(ui_font(11, QFont.Bold, 1.0))
+        p.drawEllipse(QPointF(tr.left() + 13 + 20 * self.k, tr.center().y()), 9, 9)
+        p.setFont(ui_font(13, QFont.Bold, 1.0))
         p.setPen(qc(C['tx'] if self.on else C['tx2']))
-        p.drawText(QRectF(50, 0, self.width() - 50, h), Qt.AlignLeft | Qt.AlignVCenter, self.text)
+        p.drawText(QRectF(56, 0, self.width() - 56, h), Qt.AlignLeft | Qt.AlignVCenter, self.text)
 
 
 class NetBars(QWidget):
     """Голоса четырёх сетей: вероятность роста и точность на проверке «вперёд»"""
-    ROW = 38
+    ROW = 46
 
     def __init__(self):
         super().__init__()
@@ -5367,15 +5367,15 @@ class NetBars(QWidget):
         for i, v in enumerate(self.nets):
             y = i * self.ROW
             act = v['active']
-            p.setFont(ui_font(11, QFont.DemiBold))
+            p.setFont(ui_font(13, QFont.DemiBold))
             p.setPen(qc(C['tx'] if act else C['tx3']))
-            p.drawText(QRectF(0, y, w * 0.40, 20), Qt.AlignLeft | Qt.AlignVCenter, v['label'])
-            p.setFont(mono_font(10, False))
+            p.drawText(QRectF(0, y, w * 0.40, 24), Qt.AlignLeft | Qt.AlignVCenter, v['label'])
+            p.setFont(mono_font(11, False))
             p.setPen(qc(C['tx3'] if act else C['warn']))
-            p.drawText(QRectF(0, y + 17, w * 0.45, 16), Qt.AlignLeft | Qt.AlignVCenter,
+            p.drawText(QRectF(0, y + 21, w * 0.45, 18), Qt.AlignLeft | Qt.AlignVCenter,
                        f"проверка {v['acc'] * 100:.0f}%" if act else f"{v['acc'] * 100:.0f}% · без преимущества")
             bx, bw = w * 0.46, w * 0.34
-            cy = y + 14
+            cy = y + 17
             p.setPen(Qt.NoPen)
             p.setBrush(qc(C['line2'], 0.8))
             p.drawRoundedRect(QRectF(bx, cy - 3, bw, 6), 3, 3)
@@ -5391,9 +5391,9 @@ class NetBars(QWidget):
                     p.drawRoundedRect(QRectF(bx + half + half * frac, cy - 3, -half * frac, 6), 3, 3)
             p.setBrush(qc(C['tx'] if act else C['tx3'], 0.9))
             p.drawRoundedRect(QRectF(bx + bw / 2 - 1, cy - 6, 2, 12), 1, 1)
-            p.setFont(mono_font(13))
+            p.setFont(mono_font(15))
             p.setPen(qc(col if act else C['tx3']))
-            p.drawText(QRectF(bx + bw + 8, y, w - bx - bw - 8, 28), Qt.AlignRight | Qt.AlignVCenter,
+            p.drawText(QRectF(bx + bw + 8, y, w - bx - bw - 8, 32), Qt.AlignRight | Qt.AlignVCenter,
                        f"{'▲' if v['p'] >= 0.5 else '▼'} {max(v['p'], 1 - v['p']) * 100:.0f}%")
 
 
@@ -5646,9 +5646,18 @@ class QuantumBot(QMainWindow):
         centre.setSpacing(10)
         centre.addWidget(self._build_controls())
         self.display = SignalDisplay(self.signal_manager)
-        self.display.setMinimumHeight(250)
+        self.display.setMinimumHeight(310)
         centre.addWidget(self.display, 5)
-        centre.addWidget(self._build_ai_board(), 3)
+        bottom = QWidget()                          # нижний блок: консенсус моделей + контекст
+        bl = QHBoxLayout(bottom)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+        self.cons_card = self._build_consensus_card()
+        self.ctx_card = self._build_context_card()
+        bl.addWidget(self.cons_card, 3)
+        bl.addWidget(self.ctx_card, 2)
+        centre.addWidget(bottom, 3)
+        self._build_ai_board()                      # карточка ИИ живёт во вкладке правой панели
         self._build_chart_card()
         self.bottom_box = QWidget()                 # в компактном режиме карточки переезжают сюда
         self.bottom_lay = QHBoxLayout(self.bottom_box)
@@ -6140,16 +6149,15 @@ class QuantumBot(QMainWindow):
 
     # --- центральная карточка «ИИ НЕЙРОСЕТИ»: голоса всех сетей + сводка ---
     def _build_ai_board(self):
-        self.ai_status = mono_label('ОЖИДАНИЕ', 10, C['tx3'], False)
-        card, lay = make_card('ИИ НЕЙРОСЕТИ', self.ai_status, margins=(16, 12, 16, 14), spacing=10)
+        self.ai_status = mono_label('ОЖИДАНИЕ', 11, C['tx3'], False)
+        self.ai_status.setWordWrap(True)
+        card, lay = make_card('ИИ НЕЙРОСЕТИ', self.ai_status, margins=(16, 12, 16, 14), spacing=12)
         self.ai_board = card
-        body = QHBoxLayout()
-        body.setSpacing(16)
         self.ai_nets = NetBars()
-        body.addWidget(self.ai_nets, 3)
+        lay.addWidget(self.ai_nets, 1)
         col = QGridLayout()
         col.setHorizontalSpacing(10)
-        col.setVerticalSpacing(8)
+        col.setVerticalSpacing(10)
         self.tile_ai_verdict = ContextTile('ВЕРДИКТ СЕТЕЙ')
         self.tile_ai_verdict.setToolTip('Итог взвешенного голосования всех нейросетей ансамбля.')
         self.tile_ai_count = ContextTile('СЕТЕЙ АКТИВНО')
@@ -6162,9 +6170,7 @@ class QuantumBot(QMainWindow):
         col.addWidget(self.tile_ai_count, 0, 1)
         col.addWidget(self.tile_ai_when, 1, 0)
         col.addWidget(self.tile_ai_mode, 1, 1)
-        col.setRowStretch(2, 1)
-        body.addLayout(col, 2)
-        lay.addLayout(body, 1)
+        lay.addLayout(col)
         return card
 
     def _ai_local_votes(self, key):
@@ -6209,7 +6215,7 @@ class QuantumBot(QMainWindow):
                     self.ai_status.setText('ОБНОВЛЕНО ' + updated)
                     self.ai_status.setStyleSheet(f'color: {C["tx3"]};')
                 else:
-                    self.ai_status.setText('ОЖИДАНИЕ АНАЛИЗА — НАЖМИТЕ «АНАЛИЗИРОВАТЬ РЫНОК»')
+                    self.ai_status.setText('ОЖИДАНИЕ — НАЖМИТЕ «АНАЛИЗИРОВАТЬ РЫНОК»')
                     self.ai_status.setStyleSheet(f'color: {C["tx3"]};')
             else:
                 self.tile_ai_mode.set('СОВЕТНИК', 'нейросети помогают 22 модулям', C['gold'])
@@ -6276,7 +6282,7 @@ class QuantumBot(QMainWindow):
         lay = QVBoxLayout(panel)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
-        self.side_tabs = SegTabs(['АНАЛИЗ', 'ВРЕМЯ И ПАРЫ', 'НЕЙРОСЕТИ'])
+        self.side_tabs = SegTabs(['ИИ СЕТИ', 'ВРЕМЯ И ПАРЫ', 'НЕЙРОСЕТИ'])
         lay.addWidget(self.side_tabs)
         self.side_stack = QStackedWidget()
         lay.addWidget(self.side_stack, 1)
@@ -6284,10 +6290,7 @@ class QuantumBot(QMainWindow):
         self.analysis_lay = QBoxLayout(QBoxLayout.TopToBottom, page0)
         self.analysis_lay.setContentsMargins(0, 0, 0, 0)
         self.analysis_lay.setSpacing(10)
-        self.cons_card = self._build_consensus_card()
-        self.ctx_card = self._build_context_card()
-        self.analysis_lay.addWidget(self.cons_card)
-        self.analysis_lay.addWidget(self.ctx_card, 1)
+        self.analysis_lay.addWidget(self.ai_board, 1)
         self.intel_panel = IntelPanel()
         self.intel_panel.pair_picked.connect(self.select_pair)
         self.nn_panel = NNPanel()
@@ -6305,19 +6308,22 @@ class QuantumBot(QMainWindow):
             w = self.side_stack.widget(k)
             w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred if k == i else QSizePolicy.Ignored)
         self.settings.setValue('side_tab', i)
-        if i == 1:
+        if i == 0:
+            self.update_ai_board()
+        elif i == 1:
             self.update_intel()
         elif i == 2:
             self.update_nn()
 
     # --- консенсус ---
     def _build_consensus_card(self):
-        self.cons_count = mono_label('— / —', 12, C['tx2'])
-        card, lay = make_card('КОНСЕНСУС МОДУЛЕЙ', self.cons_count)
+        self.cons_count = mono_label('— / —', 14, C['tx2'])
+        card, lay = make_card('КОНСЕНСУС МОДУЛЕЙ', self.cons_count, spacing=12)
         self.bias = BiasBar()
         lay.addWidget(self.bias)
         self.modules_grid = ModuleGrid()
         lay.addWidget(self.modules_grid)
+        lay.addStretch()
         return card
 
     # --- контекст ---
