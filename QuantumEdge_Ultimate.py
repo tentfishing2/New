@@ -3776,7 +3776,7 @@ class ConfidenceRing(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedSize(300, 300)
+        self.setFixedSize(250, 250)
         self.target = 0.0
         self.disp = 0.0
         self.color = C['cyan']
@@ -4168,7 +4168,7 @@ class BiasBar(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(66)
+        self.setFixedHeight(60)
         self.share = 0.5
         self.disp = 0.5
         self.active = False
@@ -4198,12 +4198,12 @@ class BiasBar(QWidget):
         p.drawText(QRectF(0, 0, w / 2, 18), Qt.AlignLeft | Qt.AlignVCenter, 'ПРОДАЖА')
         p.setPen(qc(C['buy'] if self.active else C['tx3']))
         p.drawText(QRectF(w / 2, 0, w / 2, 18), Qt.AlignRight | Qt.AlignVCenter, 'ПОКУПКА')
-        p.setFont(mono_font(22))
+        p.setFont(mono_font(20))
         p.setPen(qc(C['sell'] if self.active else C['tx3']))
-        p.drawText(QRectF(0, 17, w / 2, 28), Qt.AlignLeft | Qt.AlignVCenter, f'{sp_}%' if self.active else '—')
+        p.drawText(QRectF(0, 16, w / 2, 22), Qt.AlignLeft | Qt.AlignVCenter, f'{sp_}%' if self.active else '—')
         p.setPen(qc(C['buy'] if self.active else C['tx3']))
-        p.drawText(QRectF(w / 2, 17, w / 2, 28), Qt.AlignRight | Qt.AlignVCenter, f'{bp}%' if self.active else '—')
-        y, hh = 54, 7
+        p.drawText(QRectF(w / 2, 16, w / 2, 22), Qt.AlignRight | Qt.AlignVCenter, f'{bp}%' if self.active else '—')
+        y, hh = 49, 6
         if not self.active:
             p.setPen(Qt.NoPen)
             p.setBrush(qc(C['line2']))
@@ -4227,7 +4227,7 @@ class BiasBar(QWidget):
 
 class ModuleGrid(QWidget):
     """Карта голосов 15 модулей анализа"""
-    COLS, ROW_H, GAP = 3, 32, 8
+    COLS, ROW_H, GAP = 4, 27, 5
 
     def __init__(self):
         super().__init__()
@@ -4238,8 +4238,8 @@ class ModuleGrid(QWidget):
         self.setFixedHeight(rows * self.ROW_H + (rows - 1) * self.GAP)
 
     def set_compact(self, on):
-        self.ROW_H, self.GAP = (26, 5) if on else (32, 8)
-        self.COLS = 4 if on else 3
+        self.ROW_H, self.GAP = (24, 4) if on else (27, 5)
+        self.COLS = 4
         rows = math.ceil(len(self.names) / self.COLS)
         self.setFixedHeight(rows * self.ROW_H + (rows - 1) * self.GAP)
         self.update()
@@ -4306,7 +4306,7 @@ class ModuleGrid(QWidget):
 class MetricBar(QWidget):
     def __init__(self, title):
         super().__init__()
-        self.setMinimumHeight(46)
+        self.setMinimumHeight(36)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.title, self.text, self.frac, self.color = title, '—', 0.0, C['cyan']
 
@@ -4342,8 +4342,8 @@ class ContextTile(QFrame):
         self.setObjectName('tile')
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(2)
+        lay.setContentsMargins(10, 7, 10, 7)
+        lay.setSpacing(1)
         lay.addWidget(caption(title, px=10))
         self.val = QLabel('—')
         self.val.setFont(ui_font(17, QFont.Bold))
@@ -4593,7 +4593,6 @@ class FitLabel(QLabel):
         self.base_px, self.weight, self.spacing = px, weight, spacing
         self.setStyleSheet(f'color: {color};')
         self.setText(text)
-        self.setFixedHeight(QFontMetrics(ui_font(px, weight, spacing)).height() + 4)
         self._fit()
 
     def _fit(self):
@@ -4604,6 +4603,7 @@ class FitLabel(QLabel):
                     self.text()) > avail:
                 px -= 1
         self.setFont(ui_font(px, self.weight, self.spacing))
+        self.setFixedHeight(QFontMetrics(self.font()).height() + 4)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -4672,7 +4672,7 @@ class SignalDisplay(QFrame):
         self.notes_label = QLabel()
         self.notes_label.setTextFormat(Qt.RichText)
         self.notes_label.setWordWrap(True)
-        self.notes_label.setMaximumHeight(52)
+        self.notes_label.setMaximumHeight(44)
         self.notes_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         c1.addWidget(self.notes_label)
         root.addLayout(c1, 1)
@@ -4700,7 +4700,7 @@ class SignalDisplay(QFrame):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         w = self.width()
-        self.ring.set_size(300 if w >= 1000 else 260 if w >= 860 else 216)
+        self.ring.set_size(250 if w >= 980 else 230 if w >= 840 else 200)
 
     def _set_expiry(self, text, frac, color):
         self.expiry_label.setText(text)
@@ -5420,7 +5420,7 @@ class SessionStrip(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(88)
+        self.setMinimumHeight(70)
         self.now = None
         self.lanes = []
 
@@ -5731,19 +5731,19 @@ class QuantumBot(QMainWindow):
         centre.setSpacing(10)
         centre.addWidget(self._build_controls())
         self.display = SignalDisplay(self.signal_manager)
-        self.display.setMinimumHeight(310)
+        self.display.setMinimumHeight(255)
         centre.addWidget(self.display, 5)
         centre.addWidget(self._build_session_card(), 0)      # сессии + обратный отсчёт до перехода
-        bottom = QWidget()                          # нижний блок: консенсус + контекст + ИИ
+        bottom = QWidget()                          # нижний блок: консенсус + контекст
         bl = QHBoxLayout(bottom)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(10)
         self.cons_card = self._build_consensus_card()
         self.ctx_card = self._build_context_card()
-        self._build_ai_board()
-        bl.addWidget(self.cons_card, 3)
-        bl.addWidget(self.ctx_card, 3)
-        bl.addWidget(self.ai_board, 3)
+        self._build_ai_board()                      # блок ИИ скрыт, логика работает в фоне
+        self.ai_board.hide()
+        bl.addWidget(self.cons_card, 1)
+        bl.addWidget(self.ctx_card, 1)
         centre.addWidget(bottom, 4)
         self._build_chart_card()
         self._build_side_panel()                    # скрытые сервисные блоки (логика сохранена)
@@ -6352,17 +6352,15 @@ class QuantumBot(QMainWindow):
     # --- торговые сессии: обратный отсчёт до перехода + шкала ---
     def _build_session_card(self):
         self.ses_updated = mono_label('', 11, C['tx3'], False)
-        card, lay = make_card('ТОРГОВЫЕ СЕССИИ', self.ses_updated, spacing=10)
+        card, lay = make_card('ТОРГОВЫЕ СЕССИИ', self.ses_updated, margins=(14, 10, 14, 10), spacing=8)
         top = QHBoxLayout()
         top.setSpacing(10)
         self.tile_ses_left = ContextTile('ДО БЛИЖАЙШЕГО ПЕРЕХОДА')
         self.tile_ses_left.setToolTip('Обратный отсчёт до открытия или закрытия ближайшей торговой сессии (UTC).\nОтсчёт обновляется каждую секунду.')
         self.tile_ses_left.val.setFont(mono_font(22))
         self.tile_ses_open = ContextTile('СЕЙЧАС АКТИВНЫ')
-        self.tile_ses_open.setToolTip('Открытые сейчас торговые сессии. Пересечение двух сессий — самая активная ликвидность.')
-        self.tile_ses_state = ContextTile('РЫНОК')
-        self.tile_ses_state.setToolTip('Рынок открыт с воскресенья 17:00 до пятницы 17:00 по Нью-Йорку.')
-        for t in (self.tile_ses_left, self.tile_ses_open, self.tile_ses_state):
+        self.tile_ses_open.setToolTip('Открытые сейчас торговые сессии и качество ликвидности.\nПересечение двух сессий — самая активная ликвидность.\nРынок открыт с воскресенья 17:00 до пятницы 17:00 по Нью-Йорку.')
+        for t in (self.tile_ses_left, self.tile_ses_open):
             top.addWidget(t, 1)
         lay.addLayout(top)
         self.ses_strip = SessionStrip()
@@ -6372,7 +6370,7 @@ class QuantumBot(QMainWindow):
         self.ses_next.setTextFormat(Qt.RichText)
         self.ses_next.setWordWrap(True)
         self.ses_next.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        lay.addWidget(self.ses_next)
+        self.ses_next.hide()                        # перечень переходов скрыт, поле сохранено
         return card
 
     def _session_data(self, now):
@@ -6403,20 +6401,19 @@ class QuantumBot(QMainWindow):
             opened = open_sessions(now)
             if market_open(now):
                 q = _QUALITY.get(frozenset(opened), 0.60)
-                self.tile_ses_state.set('ОТКРЫТ', f'ликвидность {q * 100:.0f}%',
-                                        C['buy'] if q >= 0.9 else C['gold'])
+                if opened:
+                    act = ' + '.join(names[k] for k in ('SYD', 'TOK', 'LON', 'NY') if k in opened)
+                    sub = ('пересечение сессий · ' if len(opened) > 1 else 'рабочая сессия · ') + f'ликвидность {q * 100:.0f}%'
+                    self.tile_ses_open.set(act, sub, C['buy'] if q >= 0.9 else C['cyan'])
+                else:
+                    self.tile_ses_open.set('—', f'низкая активность · ликвидность {q * 100:.0f}%', C['tx3'])
             else:
-                self.tile_ses_state.set('ЗАКРЫТ', 'откроется через ' + fmt_hms(next_market_open() - now), C['warn'])
-            if opened:
-                act = ' + '.join(names[k] for k in ('SYD', 'TOK', 'LON', 'NY') if k in opened)
-                self.tile_ses_open.set(act, 'пересечение — лучшая ликвидность' if len(opened) > 1 else 'рабочая сессия',
-                                       C['cyan'])
-            else:
-                self.tile_ses_open.set('—', 'все сессии закрыты', C['tx3'])
+                nx = next_market_open()
+                self.tile_ses_open.set('—', f'рынок закрыт · откроется через {fmt_hms(nx - now)}', C['warn'])
             if events:
                 t0, kind0, name0 = events[0]
-                self.tile_ses_left.set(fmt_hms(t0 - now), f'{name0} · {"открытие" if kind0 == "open" else "закрытие"}',
-                                       C['cyan'])
+                word0 = 'открытия' if kind0 == 'open' else 'закрытия'
+                self.tile_ses_left.set(fmt_hms(t0 - now), f'до {word0} сессии {name0}', C['cyan'])
                 rows = []
                 for t, kind, name in events[:4]:
                     word = 'открытие' if kind == 'open' else 'закрытие'
@@ -6434,7 +6431,7 @@ class QuantumBot(QMainWindow):
     # --- консенсус ---
     def _build_consensus_card(self):
         self.cons_count = mono_label('— / —', 14, C['tx2'])
-        card, lay = make_card('КОНСЕНСУС МОДУЛЕЙ', self.cons_count, spacing=12)
+        card, lay = make_card('КОНСЕНСУС МОДУЛЕЙ', self.cons_count, margins=(14, 10, 14, 10), spacing=10)
         self.bias = BiasBar()
         lay.addWidget(self.bias)
         self.modules_grid = ModuleGrid()
@@ -6444,7 +6441,7 @@ class QuantumBot(QMainWindow):
 
     # --- контекст ---
     def _build_context_card(self):
-        card, lay = make_card('РЫНОЧНЫЙ КОНТЕКСТ', spacing=12)
+        card, lay = make_card('РЫНОЧНЫЙ КОНТЕКСТ', margins=(14, 10, 14, 10), spacing=10)
         g = QGridLayout()
         g.setSpacing(10)
         self.tile_regime = ContextTile('РЕЖИМ РЫНКА')
