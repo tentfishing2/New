@@ -1,70 +1,87 @@
 //+------------------------------------------------------------------+
-//|                                                ClusterLevels.mq5 |
-//|  Автоматические уровни S/R (горизонтальные и косые) + кластерный |
-//|  анализ объёма. Для каждого уровня показывает вероятность пробоя |
-//|  или отбоя. Строит профиль объёма (POC, VA), дельту и оценку     |
-//|  вероятности движения вверх/вниз.                                |
+//|                                             ClusterLevelsPro.mq5 |
+//|  Professional S/R + cluster analytics, v2.00                     |
 //|                                                                  |
-//|  Установка: MetaEditor -> Открыть папку данных -> MQL5/Indicators|
-//|  -> скопировать файл -> компиляция (F7) -> перетащить на график. |
-//|  Для точного кластерного анализа нужна тиковая история (в свойствах|
-//|  символа, вкладка "Тики"). Без тиков используется оценка по барам.|
+//|  - Автоматические горизонтальные уровни S/R по пивотам           |
+//|  - Косые трендовые уровни                                        |
+//|  - Психологические (круглые) уровни                              |
+//|  - Оценка вероятности ПРОБОЙ/ОТБОЙ для каждого уровня            |
+//|  - Пробитые уровни меняют роль (R<->S) и помечаются серым        |
+//|  - Кластерный анализ: профиль объёма, POC, Value Area, дельта    |
+//|  - Умная текстовая панель (без наслоений на графике)             |
+//|  - Алерты: подход к уровню и подтверждённый пробой               |
+//|                                                                  |
+//|  Стили линий:                                                    |
+//|   цельная толстая  - сильный уровень (ожидается отбой)           |
+//|   цельная тонкая   - средний уровень                             |
+//|   пунктир          - слабый уровень (вероятен пробой)            |
+//|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
-#property copyright "Cluster Levels"
-#property version   "1.00"
+#property copyright "Cluster Levels Pro"
+#property version   "2.00"
 #property indicator_chart_window
 #property indicator_plots 0
 
 input group "=== Уровни поддержки/сопротивления ==="
-input int    InpPivotPeriod    = 5;       // Период пивота (сила разворота)
+input int    InpPivotPeriod    = 5;       // Период пивота (5-8: меньше = больше уровней)
 input int    InpLookbackBars   = 400;     // Глубина поиска уровней, баров
 input double InpLevelTolATR    = 0.35;    // Допуск уровня, доли ATR
 input int    InpMinTouches     = 2;       // Минимум касаний для уровня
-input int    InpMaxLevels      = 14;      // Максимум уровней на графике
+input int    InpMaxLevels      = 12;      // Максимум уровней
+input bool   InpShowRound      = true;    // Психологические (круглые) уровни
+input group "=== Косые уровни ==="
+input bool   InpShowSlants     = true;    // Строить косые (трендовые) уровни
+input double InpMaxSlopeATR    = 0.60;    // Максимальный наклон, ATR/бар
 input group "=== Кластерный анализ ==="
-input bool   InpUseRealTicks   = true;    // Использовать реальные тики (точнее)
-input int    InpClusterBars    = 60;      // Баров в кластерном профиле
-input int    InpClusterRows    = 26;      // Строк профиля по цене
+input bool   InpUseRealTicks   = true;    // Реальные тики (точная дельта)
+input int    InpClusterBars    = 60;      // Баров в профиле
+input int    InpClusterRows    = 24;      // Строк профиля по цене
 input group "=== Отображение ==="
-input color  InpColorSupport   = clrDodgerBlue;   // Поддержка
-input color  InpColorResist    = clrTomato;       // Сопротивление
-input color  InpColorSlant     = clrOrange;       // Косые уровни
-input color  InpColorBuy       = clrTeal;         // Кластер покупок
-input color  InpColorSell      = clrMagenta;      // Кластер продаж
-input color  InpColorPOC       = clrGold;         // Зона максимального объёма
-input color  InpColorText      = clrWhite;        // Текст панели
-input bool   InpShowPanel      = true;    // Показывать кластерную панель
-input int    InpPanelXOffset   = 14;      // Отступ панели справа, px
-input bool   InpAlerts         = false;   // Алерты у уровней
-input double InpAlertDistATR   = 0.25;    // Дистанция алерта, доли ATR
+input color  InpColorSupport   = clrDodgerBlue;    // Поддержка
+input color  InpColorResist    = clrTomato;        // Сопротивление
+input color  InpColorSlant     = clrOrange;        // Косые уровни
+input color  InpColorRound     = clrSlateGray;     // Круглые уровни
+input color  InpColorBroken    = clrDarkGray;      // Пробитые уровни
+input color  InpColorText      = clrWhite;         // Текст панели
+input color  InpColorBull      = clrLimeGreen;     // Бычий акцент
+input color  InpColorBear      = clrOrangeRed;     // Медвежий акцент
+input int    InpFontSize       = 9;       // Размер шрифта панели
+input int    InpPanelXOffset   = 10;      // Отступ панели от правого края, px
+input int    InpLabelFontSize  = 8;       // Размер подписей уровней
+input group "=== Алерты ==="
+input bool   InpAlerts         = false;   // Включить алерты
+input double InpAlertDistATR   = 0.25;    // Дистанция подхода, доли ATR
+input bool   InpAlertBreak     = true;    // Алерт на подтверждённый пробой
 
-#define PFX "CLUS_"
+#define PFX "CLP_"
+#define MAX_STORED 256
 
 struct SLevel
   {
    double            price;
-   int               type;        // 1 - поддержка, -1 - сопротивление
+   int               type;        // 1 поддержка, -1 сопротивление
+   int               origType;    // исходная роль до пробоя
    int               touches;
    datetime          lastTouch;
-   double            breakProb;   // вероятность пробоя 0..1
+   double            strength;    // 0..1, вероятность удержать
+   double            breakProb;   // 0..1, вероятность пробоя
    bool              isSlant;
-   double            slope;       // наклон косого уровня, цена/бар
-   int               anchorIdx;   // серия-индекс опорного бара
+   bool              broken;
+   bool              isRound;
+   double            slope;
+   int               anchorIdx;
   };
 
 struct SCluster
   {
-   double            rowLo[];
-   double            buyV[];
-   double            sellV[];
-   int               rows;
-   double            rowSize;
    double            poc;
    double            vah;
    double            val;
    double            delta;
    double            totalVol;
-   double            barDelta[];  // дельта по барам
+   double            lastDelta;
+   double            avgBarVol;
+   double            barDelta[];
    int               bars;
    double            probUp;
    bool              fromTicks;
@@ -76,11 +93,18 @@ SCluster g_cluster;
 double   g_atr = 0.0;
 datetime g_lastBarTime = 0;
 datetime g_lastRun = 0;
+string   g_breakAlert = "";
+datetime g_breakAlertBar = 0;
+datetime g_approachAlertBar = 0;
+
+double   g_pPrice[MAX_STORED];
+int      g_pOrigType[MAX_STORED];
+int      g_pCount = 0;
 
 //+------------------------------------------------------------------+
 int OnInit()
   {
-   IndicatorSetString(INDICATOR_SHORTNAME, "ClusterLevels");
+   IndicatorSetString(INDICATOR_SHORTNAME, "ClusterLevels Pro");
    return(INIT_SUCCEEDED);
   }
 //+------------------------------------------------------------------+
@@ -101,7 +125,7 @@ int OnCalculate(const int rates_total,
                 const long &volume[],
                 const int &spread[])
   {
-   if(rates_total < InpPivotPeriod * 2 + 20)
+   if(rates_total < InpPivotPeriod * 2 + 30)
       return(rates_total);
 
    datetime bt = (datetime)SeriesInfoInteger(_Symbol, _Period, SERIES_LASTBAR_DATE);
@@ -147,14 +171,21 @@ void UpdateAll(const int rates_total,
    if(g_atr <= 0) g_atr = (h[0] - l[0]);
    if(g_atr <= 0) return;
 
+   g_levelCount = 0;
+   ArrayResize(g_levels, 0);
+
    BuildCluster(need, h, l, c, t, tv);
    BuildHorizontalLevels(need, h, l, t);
-   BuildSlantLevels(need, h, l, t);
-   AssessLevels(need, h, l, c);
-   DrawAll(need, h, l, c, t, tv);
-   CheckAlerts(c[0]);
+   if(InpShowSlants) BuildSlantLevels(need, h, l, t);
+   if(InpShowRound)  BuildRoundLevels(need, h, l);
+   AssessLevels(need, h, l, c, t);
+   DrawLevels(need, t);
+   DrawPanel(c[0]);
+   CheckAlerts(need, h, l, c);
    ChartRedraw();
   }
+//+------------------------------------------------------------------+
+//| Кластерный анализ: профиль объёма, POC, VA, дельта               |
 //+------------------------------------------------------------------+
 void BuildCluster(const int need,
                   const double &h[], const double &l[], const double &c[],
@@ -162,23 +193,26 @@ void BuildCluster(const int need,
   {
    int bars = MathMin(InpClusterBars, need - 2);
    g_cluster.bars = bars;
-   g_cluster.rows = MathMax(5, InpClusterRows);
    g_cluster.delta = 0;
    g_cluster.totalVol = 0;
+   g_cluster.lastDelta = 0;
+   g_cluster.avgBarVol = 0;
    g_cluster.poc = 0;
    g_cluster.vah = 0;
    g_cluster.val = 0;
    g_cluster.probUp = 0.5;
    g_cluster.fromTicks = false;
 
+   int rows = MathMax(5, InpClusterRows);
+   double rowBuy[], rowSell[], rowLo[];
+   ArrayResize(rowBuy, rows);
+   ArrayResize(rowSell, rows);
+   ArrayResize(rowLo, rows);
+   ArrayInitialize(rowBuy, 0);
+   ArrayInitialize(rowSell, 0);
+
    ArrayResize(g_cluster.barDelta, bars + 1);
    ArrayInitialize(g_cluster.barDelta, 0);
-
-   ArrayResize(g_cluster.rowLo, g_cluster.rows);
-   ArrayResize(g_cluster.buyV, g_cluster.rows);
-   ArrayResize(g_cluster.sellV, g_cluster.rows);
-   ArrayInitialize(g_cluster.buyV, 0);
-   ArrayInitialize(g_cluster.sellV, 0);
 
    double pmin = DBL_MAX, pmax = -DBL_MAX;
    for(int b = 0; b <= bars; b++)
@@ -186,17 +220,18 @@ void BuildCluster(const int need,
       if(h[b] > pmax) pmax = h[b];
       if(l[b] < pmin) pmin = l[b];
      }
-   if(pmax <= pmin) { pmax = pmin + Point(); }
-   g_cluster.rowSize = (pmax - pmin) / g_cluster.rows;
-   for(int r = 0; r < g_cluster.rows; r++)
-      g_cluster.rowLo[r] = pmin + r * g_cluster.rowSize;
+   if(pmax <= pmin) pmax = pmin + Point();
+   double rowSize = (pmax - pmin) / rows;
+   for(int r = 0; r < rows; r++)
+      rowLo[r] = pmin + r * rowSize;
 
    bool done = false;
    if(InpUseRealTicks)
      {
       datetime from = t[MathMin(bars, need - 1)];
       MqlTick ticks[];
-      int n = CopyTicksRange(_Symbol, ticks, COPY_TICKS_ALL, (ulong)from * 1000, (ulong)TimeCurrent() * 1000);
+      int n = CopyTicksRange(_Symbol, ticks, COPY_TICKS_ALL,
+                             (ulong)from * 1000, (ulong)TimeCurrent() * 1000);
       if(n > 0)
         {
          done = true;
@@ -214,7 +249,7 @@ void BuildCluster(const int need,
               {
                if(price > prevPrice) buy = true;
                else if(price < prevPrice) sell = true;
-               else { buy = true; }
+               else buy = true;
               }
             prevPrice = price;
 
@@ -222,11 +257,11 @@ void BuildCluster(const int need,
             if(bi < 0) bi = 0;
 
             double vol = (ticks[k].volume > 0) ? (double)ticks[k].volume : 1.0;
-            int r = (int)((price - pmin) / g_cluster.rowSize);
+            int r = (int)((price - pmin) / rowSize);
             if(r < 0) r = 0;
-            if(r >= g_cluster.rows) r = g_cluster.rows - 1;
-            if(buy) g_cluster.buyV[r] += vol;
-            else    g_cluster.sellV[r] += vol;
+            if(r >= rows) r = rows - 1;
+            if(buy) rowBuy[r] += vol;
+            else    rowSell[r] += vol;
             g_cluster.totalVol += vol;
             double d = buy ? vol : -vol;
             g_cluster.delta += d;
@@ -241,18 +276,18 @@ void BuildCluster(const int need,
         {
          double vol = (double)tv[b];
          if(vol <= 0) continue;
-         int rLo = (int)((l[b] - pmin) / g_cluster.rowSize);
-         int rHi = (int)((h[b] - pmin) / g_cluster.rowSize);
+         int rLo = (int)((l[b] - pmin) / rowSize);
+         int rHi = (int)((h[b] - pmin) / rowSize);
          if(rLo < 0) rLo = 0;
-         if(rHi >= g_cluster.rows) rHi = g_cluster.rows - 1;
+         if(rHi >= rows) rHi = rows - 1;
          if(rHi < rLo) rHi = rLo;
          int cnt = rHi - rLo + 1;
          double buyShare = (c[b] >= ((h[b] + l[b]) * 0.5)) ? 0.6 : 0.4;
          double per = vol / cnt;
          for(int r = rLo; r <= rHi; r++)
            {
-            g_cluster.buyV[r]  += per * buyShare;
-            g_cluster.sellV[r] += per * (1.0 - buyShare);
+            rowBuy[r]  += per * buyShare;
+            rowSell[r] += per * (1.0 - buyShare);
            }
          g_cluster.totalVol += vol;
          double d = vol * (buyShare - (1.0 - buyShare));
@@ -263,25 +298,28 @@ void BuildCluster(const int need,
 
    int pocRow = 0;
    double maxRow = 0;
-   for(int r = 0; r < g_cluster.rows; r++)
+   for(int r = 0; r < rows; r++)
      {
-      double v = g_cluster.buyV[r] + g_cluster.sellV[r];
+      double v = rowBuy[r] + rowSell[r];
       if(v > maxRow) { maxRow = v; pocRow = r; }
      }
-   g_cluster.poc = g_cluster.rowLo[pocRow] + g_cluster.rowSize * 0.5;
+   g_cluster.poc = rowLo[pocRow] + rowSize * 0.5;
 
    double target = g_cluster.totalVol * 0.70;
    double acc = maxRow;
    int hi = pocRow, lo = pocRow;
-   while(acc < target && (hi < g_cluster.rows - 1 || lo > 0))
+   while(acc < target && (hi < rows - 1 || lo > 0))
      {
-      double up = (hi < g_cluster.rows - 1) ? g_cluster.buyV[hi + 1] + g_cluster.sellV[hi + 1] : -1;
-      double dn = (lo > 0) ? g_cluster.buyV[lo - 1] + g_cluster.sellV[lo - 1] : -1;
+      double up = (hi < rows - 1) ? rowBuy[hi + 1] + rowSell[hi + 1] : -1;
+      double dn = (lo > 0) ? rowBuy[lo - 1] + rowSell[lo - 1] : -1;
       if(up >= dn) { hi++; acc += up; }
       else         { lo--; acc += dn; }
      }
-   g_cluster.vah = g_cluster.rowLo[hi] + g_cluster.rowSize;
-   g_cluster.val = g_cluster.rowLo[lo];
+   g_cluster.vah = rowLo[hi] + rowSize;
+   g_cluster.val = rowLo[lo];
+
+   g_cluster.lastDelta = g_cluster.barDelta[0];
+   g_cluster.avgBarVol = (bars > 0) ? g_cluster.totalVol / (bars + 1) : g_cluster.totalVol;
 
    double dNorm = (g_cluster.totalVol > 0) ? g_cluster.delta / g_cluster.totalVol : 0;
    double up = 0.5 + 0.30 * dNorm;
@@ -296,16 +334,7 @@ void BuildCluster(const int need,
    g_cluster.probUp = up;
   }
 //+------------------------------------------------------------------+
-void BuildHorizontalLevels(const int need, const double &h[], const double &l[], const datetime &t[])
-  {
-   double tol = g_atr * InpLevelTolATR;
-
-   int ph[], pl[];
-   FindPivots(need, h, l, ph, pl);
-
-   CollectLevels(ph, h, t, tol, -1);
-   CollectLevels(pl, l, t, tol, 1);
-  }
+//| Поиск пивотов                                                    |
 //+------------------------------------------------------------------+
 void FindPivots(const int need, const double &h[], const double &l[], int &ph[], int &pl[])
   {
@@ -324,6 +353,35 @@ void FindPivots(const int need, const double &h[], const double &l[], int &ph[],
       if(isH) { int n = ArraySize(ph); ArrayResize(ph, n + 1); ph[n] = i; }
       if(isL) { int n = ArraySize(pl); ArrayResize(pl, n + 1); pl[n] = i; }
      }
+  }
+//+------------------------------------------------------------------+
+void AddLevel(double price, int type, int touches, datetime lastTouch,
+              bool isSlant, bool isRound, double slope, int anchorIdx)
+  {
+   if(g_levelCount >= MAX_STORED) return;
+   ArrayResize(g_levels, g_levelCount + 1);
+   g_levels[g_levelCount].price = price;
+   g_levels[g_levelCount].type = type;
+   g_levels[g_levelCount].origType = type;
+   g_levels[g_levelCount].touches = touches;
+   g_levels[g_levelCount].lastTouch = lastTouch;
+   g_levels[g_levelCount].strength = 0.5;
+   g_levels[g_levelCount].breakProb = 0.5;
+   g_levels[g_levelCount].isSlant = isSlant;
+   g_levels[g_levelCount].isRound = isRound;
+   g_levels[g_levelCount].broken = false;
+   g_levels[g_levelCount].slope = slope;
+   g_levels[g_levelCount].anchorIdx = anchorIdx;
+   g_levelCount++;
+  }
+//+------------------------------------------------------------------+
+void BuildHorizontalLevels(const int need, const double &h[], const double &l[], const datetime &t[])
+  {
+   double tol = g_atr * InpLevelTolATR;
+   int ph[], pl[];
+   FindPivots(need, h, l, ph, pl);
+   CollectLevels(ph, h, t, tol, -1);
+   CollectLevels(pl, l, t, tol, 1);
   }
 //+------------------------------------------------------------------+
 void CollectLevels(const int &pivots[], const double &price[], const datetime &t[],
@@ -353,21 +411,7 @@ void CollectLevels(const int &pivots[], const double &price[], const datetime &t
         }
       int count = end - start + 1;
       if(count >= InpMinTouches)
-        {
-         if(g_levelCount < 200)
-           {
-            ArrayResize(g_levels, g_levelCount + 1);
-            g_levels[g_levelCount].price = sum / count;
-            g_levels[g_levelCount].type = type;
-            g_levels[g_levelCount].touches = count;
-            g_levels[g_levelCount].lastTouch = t[recent];
-            g_levels[g_levelCount].breakProb = 0.5;
-            g_levels[g_levelCount].isSlant = false;
-            g_levels[g_levelCount].slope = 0;
-            g_levels[g_levelCount].anchorIdx = recent;
-            g_levelCount++;
-           }
-        }
+         AddLevel(sum / count, type, count, t[recent], false, false, 0, recent);
       start = end + 1;
      }
   }
@@ -377,7 +421,6 @@ void BuildSlantLevels(const int need, const double &h[], const double &l[], cons
    double tol = g_atr * InpLevelTolATR;
    int ph[], pl[];
    FindPivots(need, h, l, ph, pl);
-
    SlantFromPivots(ph, h, tol, need, t, -1);
    SlantFromPivots(pl, l, tol, need, t, 1);
   }
@@ -386,14 +429,13 @@ void SlantFromPivots(const int &pivots[], const double &price[], const double to
                      const int need, const datetime &t[], const int type)
   {
    int n = ArraySize(pivots);
-   int maxPairs = 2;
-   for(int pr = 0; pr < maxPairs && pr + 1 < n; pr++)
+   for(int pr = 0; pr < 2 && pr + 1 < n; pr++)
      {
       int i1 = pivots[pr];
       int i2 = pivots[pr + 1];
       if(i2 - i1 < 3) continue;
       double slope = (price[i1] - price[i2]) / (double)(i2 - i1);
-      if(MathAbs(slope) > g_atr * 0.6) continue;
+      if(MathAbs(slope) > g_atr * InpMaxSlopeATR) continue;
 
       int touches = 0;
       for(int b = i2; b >= 0; b--)
@@ -402,84 +444,213 @@ void SlantFromPivots(const int &pivots[], const double &price[], const double to
          if(MathAbs(price[b] - lv) <= tol) touches++;
         }
       if(touches < MathMax(2, InpMinTouches - 1)) continue;
+      AddLevel(price[i2], type, touches, t[i1], true, false, slope, i2);
+     }
+  }
+//+------------------------------------------------------------------+
+//| Психологические круглые уровни                                   |
+//+------------------------------------------------------------------+
+void BuildRoundLevels(const int need, const double &h[], const double &l[])
+  {
+   double tol = g_atr * InpLevelTolATR;
+   double pmax = h[ArrayMaximum(h, 0, need)];
+   double pmin = l[ArrayMinimum(l, 0, need)];
+   double base = MathPow(10.0, MathFloor(MathLog10(closer(pmin, pmax))) - 2.0);
+   double steps[2];
+   steps[0] = base;
+   steps[1] = base * 0.5;
 
-      if(g_levelCount < 200)
+   for(int s = 0; s < 2; s++)
+     {
+      double step = steps[s];
+      if(step <= 0) continue;
+      double first = MathCeil(pmin / step) * step;
+      for(double lv = first; lv <= pmax; lv += step)
         {
-         ArrayResize(g_levels, g_levelCount + 1);
-         g_levels[g_levelCount].price = price[i2];
-         g_levels[g_levelCount].type = type;
-         g_levels[g_levelCount].touches = touches;
-         g_levels[g_levelCount].lastTouch = t[i1];
-         g_levels[g_levelCount].breakProb = 0.5;
-         g_levels[g_levelCount].isSlant = true;
-         g_levels[g_levelCount].slope = slope;
-         g_levels[g_levelCount].anchorIdx = i2;
-         g_levelCount++;
+         bool nearExisting = false;
+         for(int i = 0; i < g_levelCount; i++)
+            if(MathAbs(g_levels[i].price - lv) < tol * 0.6) { nearExisting = true; break; }
+         if(nearExisting) continue;
+         int type = (lv < (pmin + pmax) * 0.5) ? 1 : -1;
+         AddLevel(NormalizeDouble(lv, _Digits), type, 1, 0, false, true, 0, 0);
         }
      }
   }
 //+------------------------------------------------------------------+
-void AssessLevels(const int need, const double &h[], const double &l[], const double &c[])
+double closer(double a, double b)
+  {
+   return((a + b) * 0.5);
+  }
+//+------------------------------------------------------------------+
+//| Восстановление пробитых уровней из памяти сессии                 |
+//+------------------------------------------------------------------+
+void LoadBrokenState(const double tol)
+  {
+   for(int i = 0; i < g_levelCount; i++)
+     {
+      if(g_levels[i].isRound) continue;
+      for(int p = 0; p < g_pCount; p++)
+        {
+         if(MathAbs(g_pPrice[p] - g_levels[i].price) < tol * 0.4)
+           {
+            g_levels[i].origType = g_pOrigType[p];
+            g_levels[i].type = -g_pOrigType[p];
+            g_levels[i].broken = true;
+            break;
+           }
+        }
+     }
+  }
+//+------------------------------------------------------------------+
+void SaveBrokenState(const SLevel &lv)
+  {
+   if(g_pCount >= MAX_STORED) return;
+   for(int p = 0; p < g_pCount; p++)
+      if(MathAbs(g_pPrice[p] - lv.price) < Point()) return;
+   g_pPrice[g_pCount] = lv.price;
+   g_pOrigType[g_pCount] = lv.origType;
+   g_pCount++;
+  }
+//+------------------------------------------------------------------+
+//| Оценка силы уровней, пробои, отбор                               |
+//+------------------------------------------------------------------+
+void AssessLevels(const int need, const double &h[], const double &l[],
+                  const double &c[], const datetime &t[])
   {
    double tol = g_atr * InpLevelTolATR;
+   LoadBrokenState(tol);
+
    double dNorm = (g_cluster.totalVol > 0) ? g_cluster.delta / g_cluster.totalVol : 0;
+   double localSum = 0;
+   int localBars = MathMin(10, g_cluster.bars);
+   for(int b = 0; b < localBars; b++) localSum += g_cluster.barDelta[b];
+   double localNorm = (g_cluster.avgBarVol > 0) ? (localSum / localBars) / g_cluster.avgBarVol : 0;
+
+   g_breakAlert = "";
 
    for(int i = 0; i < g_levelCount; i++)
      {
+      SLevel lv = g_levels[i];
+
+      if(lv.broken)
+        {
+         g_levels[i].strength = 0.55;
+         g_levels[i].breakProb = 0.45;
+         continue;
+        }
+
+      bool freshBreak = false;
+      if(!lv.isSlant && !lv.isRound)
+        {
+         for(int b = 1; b <= 14 && b < need - 2; b++)
+           {
+            if(lv.type == -1 && c[b] > lv.price && c[b + 1] <= lv.price) { freshBreak = true; break; }
+            if(lv.type == 1  && c[b] < lv.price && c[b + 1] >= lv.price) { freshBreak = true; break; }
+           }
+        }
+      if(freshBreak)
+        {
+         g_levels[i].broken = true;
+         g_levels[i].type = -g_levels[i].type;
+         SaveBrokenState(g_levels[i]);
+         g_levels[i].strength = 0.55;
+         g_levels[i].breakProb = 0.45;
+         if(InpAlerts && InpAlertBreak)
+           {
+            string role = (g_levels[i].type == 1) ? "теперь поддержка" : "теперь сопротивление";
+            g_breakAlert = StringFormat("%s: уровень %s ПРОБИТ (%s). Возможна отработка новой роли.",
+                                        _Symbol, DoubleToString(g_levels[i].price, _Digits), role);
+           }
+         continue;
+        }
+
       int approaches = 0;
+      int barsNear = 0;
       int scan = MathMin(60, need - 1);
       for(int b = 1; b <= scan; b++)
         {
-         if(g_levels[i].type == 1 && l[b] <= g_levels[i].price + tol) approaches++;
-         if(g_levels[i].type == -1 && h[b] >= g_levels[i].price - tol) approaches++;
+         if(lv.type == 1 && l[b] <= lv.price + tol) approaches++;
+         if(lv.type == -1 && h[b] >= lv.price - tol) approaches++;
+         if(MathAbs(c[b] - lv.price) < g_atr * 0.5) barsNear++;
         }
 
-      double strength = 0.50 + 0.05 * MathMin(g_levels[i].touches, 6);
-      if(approaches >= 3) strength -= 0.03 * (approaches - 2);
-      if(g_levels[i].type == 1) strength += 0.20 * dNorm;
-      else                      strength -= 0.20 * dNorm;
-
-      double dist = MathAbs(c[0] - g_levels[i].price);
-      if(dist > 0 && dist < g_atr * 0.2)
-         strength -= 0.05;
+      int age = lv.anchorIdx;
+      double strength;
+      if(lv.isRound)
+         strength = 0.48;
+      else
+         strength = 0.45 + 0.05 * MathMin(lv.touches, 7);
+      if(approaches >= 3) strength -= 0.02 * (approaches - 2);
+      if(barsNear >= 12)  strength -= 0.08;
+      if(!lv.isSlant && !lv.isRound)
+        {
+         if(age > 30)      strength -= 0.05 * MathMin((age - 30) / 50.0, 1.0);
+         else if(age < 10) strength += 0.04;
+        }
+      if(lv.type == 1) strength += 0.15 * dNorm + 0.10 * localNorm;
+      else             strength -= 0.15 * dNorm + 0.10 * localNorm;
 
       if(strength < 0.05) strength = 0.05;
       if(strength > 0.95) strength = 0.95;
+      g_levels[i].strength = strength;
       g_levels[i].breakProb = 1.0 - strength;
      }
 
+   SelectNearest(c[0], tol);
+  }
+//+------------------------------------------------------------------+
+//| Отбор ближайших уровней со слиянием близких                      |
+//+------------------------------------------------------------------+
+void SelectNearest(const double price, const double tol)
+  {
    int kept = 0;
    bool used[];
    ArrayResize(used, g_levelCount);
    for(int j = 0; j < g_levelCount; j++) used[j] = false;
 
-   for(int k = 0; k < g_levelCount && kept < InpMaxLevels; k++)
+   while(kept < InpMaxLevels)
      {
       double minDist = DBL_MAX;
       int best = -1;
       for(int j = 0; j < g_levelCount; j++)
         {
          if(used[j]) continue;
-         double d = MathAbs(c[0] - g_levels[j].price);
+         double d = MathAbs(price - g_levels[j].price);
+         if(g_levels[j].isRound) d += tol * 1.5;
          if(d < minDist) { minDist = d; best = j; }
         }
       if(best < 0) break;
       used[best] = true;
-      SLevel tmp = g_levels[kept];
-      g_levels[kept] = g_levels[best];
-      g_levels[best] = tmp;
+
+      bool merged = false;
+      for(int k = 0; k < kept; k++)
+        {
+         if(MathAbs(g_levels[k].price - g_levels[best].price) < tol * 0.6)
+           {
+            g_levels[k].touches += g_levels[best].touches;
+            merged = true;
+            break;
+           }
+        }
+      if(merged) continue;
+
+      if(kept != best)
+        {
+         SLevel tmp = g_levels[kept];
+         g_levels[kept] = g_levels[best];
+         g_levels[best] = tmp;
+        }
       kept++;
      }
-   for(int i = kept; i < g_levelCount; i++) g_levels[i].touches = -1;
    g_levelCount = kept;
+   ArrayResize(g_levels, kept);
   }
 //+------------------------------------------------------------------+
-void DrawAll(const int need, const double &h[], const double &l[], const double &c[],
-             const datetime &t[], const long &tv[])
+//| Отрисовка уровней                                                |
+//+------------------------------------------------------------------+
+void DrawLevels(const int need, const datetime &t[])
   {
    ObjectsDeleteAll(0, PFX + "LVL_");
-   ObjectsDeleteAll(0, PFX + "PANEL_");
-   ObjectsDeleteAll(0, PFX + "CL_");
    ObjectsDeleteAll(0, PFX + "TXT_");
 
    datetime now = t[0];
@@ -487,13 +658,34 @@ void DrawAll(const int need, const double &h[], const double &l[], const double 
 
    for(int i = 0; i < g_levelCount; i++)
      {
-      if(g_levels[i].touches < 0) continue;
       SLevel lv = g_levels[i];
       string nm = PFX + "LVL_" + IntegerToString(i);
-      color col = (lv.type == 1) ? InpColorSupport : InpColorResist;
-      ENUM_LINE_STYLE st = (lv.breakProb > 0.6) ? STYLE_DOT : STYLE_SOLID;
-      int wd = (lv.breakProb < 0.4) ? 2 : 1;
+      color col;
+      ENUM_LINE_STYLE st;
+      int wd;
 
+      if(lv.broken)
+        {
+         col = InpColorBroken;
+         st = STYLE_DASH;
+         wd = 1;
+        }
+      else if(lv.isRound)
+        {
+         col = InpColorRound;
+         st = STYLE_DASHDOT;
+         wd = 1;
+        }
+      else
+        {
+         col = (lv.type == 1) ? InpColorSupport : InpColorResist;
+         if(lv.isSlant) col = InpColorSlant;
+         if(lv.breakProb > 0.60)     { st = STYLE_DOT;   wd = 1; }
+         else if(lv.breakProb > 0.40){ st = STYLE_SOLID; wd = 1; }
+         else                        { st = STYLE_SOLID; wd = 2; }
+        }
+
+      double curPrice = lv.price;
       if(lv.isSlant)
         {
          int a = MathMin(lv.anchorIdx, need - 1);
@@ -503,7 +695,7 @@ void DrawAll(const int need, const double &h[], const double &l[], const double 
          double p2 = lv.price + lv.slope * (double)(lv.anchorIdx);
          ObjectCreate(0, nm, OBJ_TREND, 0, t1, p1, t2, p2);
          ObjectSetInteger(0, nm, OBJPROP_RAY_RIGHT, true);
-         col = InpColorSlant;
+         curPrice = p2;
         }
       else
         {
@@ -516,127 +708,131 @@ void DrawAll(const int need, const double &h[], const double &l[], const double 
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_BACK, true);
 
-      string tag = (lv.type == 1) ? "S" : "R";
-      string act = (lv.breakProb >= 0.5) ? "ПРОБОЙ" : "ОТБОЙ";
-      double prob = (lv.breakProb >= 0.5) ? lv.breakProb : (1.0 - lv.breakProb);
-      string txt = StringFormat("%s %.*f  x%d  %s %.0f%%",
-                                tag, _Digits, lv.price, lv.touches, act, prob * 100);
+      string txt = LevelText(lv, curPrice);
       string tn = PFX + "TXT_" + IntegerToString(i);
-      ObjectCreate(0, tn, OBJ_TEXT, 0, now + 1 * ps, lv.price);
+      ObjectCreate(0, tn, OBJ_TEXT, 0, now + 1 * ps, curPrice);
       ObjectSetString(0, tn, OBJPROP_TEXT, txt);
       ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
-      ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 8);
+      ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, InpLabelFontSize);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, ANCHOR_LEFT);
       ObjectSetInteger(0, tn, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, tn, OBJPROP_HIDDEN, true);
      }
+  }
+//+------------------------------------------------------------------+
+string LevelText(const SLevel &lv, const double curPrice)
+  {
+   string tag;
+   if(lv.broken)
+      tag = (lv.type == 1) ? "S<-R" : "R<-S";
+   else if(lv.isRound)
+      tag = "PSY";
+   else
+      tag = (lv.type == 1) ? "S" : "R";
 
-   if(!InpShowPanel) return;
-
-   int panelBars = 30;
-   datetime left = now + 2 * ps;
-
-   double maxRow = 0;
-   for(int r = 0; r < g_cluster.rows; r++)
+   string act;
+   double prob;
+   if(lv.broken)
      {
-      double v = g_cluster.buyV[r] + g_cluster.sellV[r];
-      if(v > maxRow) maxRow = v;
+      act = "пробит";
+      prob = 100.0;
+     }
+   else
+     {
+      if(lv.breakProb >= 0.5) { act = "ПРОБОЙ"; prob = lv.breakProb; }
+      else                    { act = "ОТБОЙ";  prob = lv.strength; }
      }
 
-   for(int r = 0; r < g_cluster.rows; r++)
-     {
-      double v = g_cluster.buyV[r] + g_cluster.sellV[r];
-      if(v <= 0 || maxRow <= 0) continue;
-      double share = v / maxRow;
-      int wBars = 2 + (int)(24 * share);
-      string nm = PFX + "CL_" + IntegerToString(r);
-      ObjectCreate(0, nm, OBJ_RECTANGLE, 0,
-                   left, g_cluster.rowLo[r],
-                   left + wBars * ps, g_cluster.rowLo[r] + g_cluster.rowSize);
-      color col;
-      if(g_cluster.rowLo[r] <= g_cluster.poc && g_cluster.poc < g_cluster.rowLo[r] + g_cluster.rowSize)
-         col = InpColorPOC;
-      else
-         col = (g_cluster.buyV[r] >= g_cluster.sellV[r]) ? InpColorBuy : InpColorSell;
-      ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
-      ObjectSetInteger(0, nm, OBJPROP_FILL, true);
-      ObjectSetInteger(0, nm, OBJPROP_BACK, false);
-      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
-      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
-     }
-
-   string vaH = PFX + "PANEL_VAH";
-   ObjectCreate(0, vaH, OBJ_TREND, 0, left, g_cluster.vah, left + panelBars * ps, g_cluster.vah);
-   ObjectSetInteger(0, vaH, OBJPROP_COLOR, clrSilver);
-   ObjectSetInteger(0, vaH, OBJPROP_STYLE, STYLE_DOT);
-   ObjectSetInteger(0, vaH, OBJPROP_RAY_RIGHT, false);
-   ObjectSetInteger(0, vaH, OBJPROP_SELECTABLE, false);
-   ObjectSetInteger(0, vaH, OBJPROP_HIDDEN, true);
-
-   string vaL = PFX + "PANEL_VAL";
-   ObjectCreate(0, vaL, OBJ_TREND, 0, left, g_cluster.val, left + panelBars * ps, g_cluster.val);
-   ObjectSetInteger(0, vaL, OBJPROP_COLOR, clrSilver);
-   ObjectSetInteger(0, vaL, OBJPROP_STYLE, STYLE_DOT);
-   ObjectSetInteger(0, vaL, OBJPROP_RAY_RIGHT, false);
-   ObjectSetInteger(0, vaL, OBJPROP_SELECTABLE, false);
-   ObjectSetInteger(0, vaL, OBJPROP_HIDDEN, true);
+   string res = StringFormat("%s %s  x%d  %s %.0f%%",
+                             tag, DoubleToString(curPrice, _Digits),
+                             lv.touches, act, prob * 100.0);
+   return(res);
+  }
+//+------------------------------------------------------------------+
+//| Панель: только текст, без наслоений на графике                   |
+//+------------------------------------------------------------------+
+void DrawPanel(const double price)
+  {
+   ObjectsDeleteAll(0, PFX + "PANEL_");
 
    string mode = g_cluster.fromTicks ? "тики" : "оценка по барам";
-   PanelLabel(0, StringFormat("Кластерный анализ: %d баров (%s)", g_cluster.bars, mode));
-   PanelLabel(1, StringFormat("POC: %.*f", _Digits, g_cluster.poc));
-   PanelLabel(2, StringFormat("VA:  %.*f - %.*f", _Digits, g_cluster.val, _Digits, g_cluster.vah));
-   PanelLabel(3, StringFormat("Дельта: %+.0f из %.0f", g_cluster.delta, g_cluster.totalVol));
-   PanelLabel(4, StringFormat("Вероятность: ^%.0f%%  v%.0f%%",
-                              g_cluster.probUp * 100, (1.0 - g_cluster.probUp) * 100));
-   int nearIdx = -1;
-   double nearDist = DBL_MAX;
-   for(int i = 0; i < g_levelCount; i++)
+   PanelLabel(0, "── CLUSTER LEVELS PRO ──", InpColorText);
+   PanelLabel(1, StringFormat("%s · %d баров · ATR %s",
+                             mode, g_cluster.bars, DoubleToString(g_atr, _Digits)),
+              clrSilver);
+   PanelLabel(2, StringFormat("POC %s  VA %s–%s",
+                             DoubleToString(g_cluster.poc, _Digits),
+                             DoubleToString(g_cluster.val, _Digits),
+                             DoubleToString(g_cluster.vah, _Digits)),
+              InpColorText);
+
+   string dDir = (g_cluster.delta >= 0) ? "покупки давят" : "продажи давят";
+   color dCol = (g_cluster.delta >= 0) ? InpColorBull : InpColorBear;
+   PanelLabel(3, StringFormat("Дельта: %+.0f (%s)", g_cluster.delta, dDir), dCol);
+   color lbCol = (g_cluster.lastDelta >= 0) ? InpColorBull : InpColorBear;
+   PanelLabel(4, StringFormat("Дельта бара: %+.0f", g_cluster.lastDelta), lbCol);
+
+   double pUp = g_cluster.probUp * 100.0;
+   color pCol = (g_cluster.probUp >= 0.5) ? InpColorBull : InpColorBear;
+   PanelLabel(5, StringFormat("Прогноз:  ↑%.0f%%  ↓%.0f%%", pUp, 100.0 - pUp), pCol);
+
+   int line = 6;
+   for(int i = 0; i < g_levelCount && line < 10; i++)
      {
-      if(g_levels[i].touches < 0) continue;
-      double d = MathAbs(c[0] - g_levels[i].price);
-      if(d < nearDist) { nearDist = d; nearIdx = i; }
-     }
-   if(nearIdx >= 0 && nearDist < g_atr * 2.0)
-     {
-      string act = (g_levels[nearIdx].breakProb >= 0.5) ? "пробой" : "отбой";
-      double prob = (g_levels[nearIdx].breakProb >= 0.5)
-                    ? g_levels[nearIdx].breakProb : (1.0 - g_levels[nearIdx].breakProb);
-      PanelLabel(5, StringFormat("Ближний уровень: %s %.0f%%", act, prob * 100));
+      SLevel lv = g_levels[i];
+      color lc;
+      if(lv.broken)        lc = InpColorBroken;
+      else if(lv.isSlant)  lc = InpColorSlant;
+      else if(lv.isRound)  lc = InpColorRound;
+      else                 lc = (lv.type == 1) ? InpColorSupport : InpColorResist;
+      PanelLabel(line, LevelText(lv, lv.price), lc);
+      line++;
      }
   }
 //+------------------------------------------------------------------+
-void PanelLabel(const int line, const string text)
+void PanelLabel(const int line, const string text, const color col)
   {
    string nm = PFX + "PANEL_L" + IntegerToString(line);
    ObjectCreate(0, nm, OBJ_LABEL, 0, 0, 0);
    ObjectSetInteger(0, nm, OBJPROP_CORNER, CORNER_RIGHT_UPPER);
    ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_RIGHT_UPPER);
-   ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, InpPanelXOffset + 36 * 15);
-   ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 18 + line * 15);
+   ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, InpPanelXOffset);
+   ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 16 + line * (InpFontSize + 5));
    ObjectSetString(0, nm, OBJPROP_TEXT, text);
-   ObjectSetInteger(0, nm, OBJPROP_COLOR, InpColorText);
-   ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 9);
+   ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
+   ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, InpFontSize);
+   ObjectSetString(0, nm, OBJPROP_FONT, "Arial");
    ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
   }
 //+------------------------------------------------------------------+
-void CheckAlerts(const double price)
+//| Алерты: подход к уровню + подтверждённый пробой                  |
+//+------------------------------------------------------------------+
+void CheckAlerts(const int need, const double &h[], const double &l[], const double &c[])
   {
    if(!InpAlerts) return;
-   static datetime lastAlertTime = 0;
-   if(TimeCurrent() - lastAlertTime < PeriodSeconds()) return;
+   datetime barTime = (datetime)SeriesInfoInteger(_Symbol, _Period, SERIES_LASTBAR_DATE);
 
+   if(g_breakAlert != "" && barTime != g_breakAlertBar)
+     {
+      Alert(g_breakAlert);
+      g_breakAlertBar = barTime;
+     }
+
+   if(barTime == g_approachAlertBar) return;
    for(int i = 0; i < g_levelCount; i++)
      {
-      if(g_levels[i].touches < 0) continue;
-      double dist = MathAbs(price - g_levels[i].price);
+      if(g_levels[i].broken || g_levels[i].isSlant) continue;
+      double dist = MathAbs(c[0] - g_levels[i].price);
       if(dist > g_atr * InpAlertDistATR) continue;
-      string act = (g_levels[i].breakProb >= 0.5) ? "ПРОБОЙ" : "ОТБОЙ";
-      double prob = (g_levels[i].breakProb >= 0.5)
-                    ? g_levels[i].breakProb : (1.0 - g_levels[i].breakProb);
-      Alert(StringFormat("%s: цена у уровня %.*f, ожидается %s (%.0f%%)",
-                         _Symbol, _Digits, g_levels[i].price, act, prob * 100));
-      lastAlertTime = TimeCurrent();
+      string act;
+      double prob;
+      if(g_levels[i].breakProb >= 0.5) { act = "пробой"; prob = g_levels[i].breakProb; }
+      else                             { act = "отбой";  prob = g_levels[i].strength; }
+      Alert(StringFormat("%s: цена у уровня %s (x%d). Вероятность %s %.0f%%",
+                         _Symbol, DoubleToString(g_levels[i].price, _Digits),
+                         g_levels[i].touches, act, prob * 100.0));
+      g_approachAlertBar = barTime;
       break;
      }
   }
