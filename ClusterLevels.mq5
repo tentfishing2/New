@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "3.10"
+#property version   "4.00"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -111,6 +111,12 @@ struct SCluster
    double            lastDelta;
    double            avgBarVol;
    double            barDelta[];
+   double            rowBuy[];
+   double            rowSell[];
+   double            rowLo[];
+   int               rows;
+   double            rowSize;
+   double            pmin;
    int               bars;
    double            probUp;
    bool              fromTicks;
@@ -155,6 +161,10 @@ ENUM_TIMEFRAMES g_htfTf[4] = {PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1};
 int      g_htfHandle[4];
 bool     g_htfUse[4];
 int      g_htfTrend[4];
+SSignal  g_scalps[];
+int      g_scalpCount = 0;
+SSignal  g_hidden[];
+int      g_hiddenCount = 0;
 
 double   g_pPrice[MAX_STORED];
 int      g_pOrigType[MAX_STORED];
@@ -209,7 +219,7 @@ int OnCalculate(const int rates_total,
 
    datetime bt = (datetime)SeriesInfoInteger(_Symbol, _Period, SERIES_LASTBAR_DATE);
    datetime now = TimeCurrent();
-   if(bt != g_lastBarTime || now - g_lastRun >= 3)
+   if(bt != g_lastBarTime || now - g_lastRun >= 2)
      {
       g_lastBarTime = bt;
       g_lastRun = now;
@@ -261,6 +271,10 @@ void UpdateAll(const int rates_total,
    ArrayResize(g_structEvents, 0);
    g_sweepCount = 0;
    ArrayResize(g_sweeps, 0);
+   g_scalpCount = 0;
+   ArrayResize(g_scalps, 0);
+   g_hiddenCount = 0;
+   ArrayResize(g_hidden, 0);
 
    BuildCluster(need, h, l, c, t, tv);
    BuildHorizontalLevels(need, h, l, t);
@@ -270,9 +284,15 @@ void UpdateAll(const int rates_total,
    if(InpShowZones)  DrawZones(need, t);
    if(InpShowBOS || InpShowSweeps) FindStructure(need, h, l, c, t);
    if(InpShowSignals) FindSignals(need, o, h, l, c, t);
+   FindHidden(need, h, l, c, t);
+   FindScalps(need, o, h, l, c, t);
    DrawLevels(need, t);
    if(InpShowBOS || InpShowSweeps) DrawStructure(t, h, l);
    if(InpShowSignals) DrawSignals(t);
+   DrawHidden(t);
+   DrawScalps(t);
+   DrawAccum(c[0], t);
+   DrawAdvice(c[0]);
    if(InpShowHTF) DrawHTF();
    CheckAlerts(need, h, l, c);
    ChartRedraw();
@@ -297,12 +317,12 @@ void BuildCluster(const int need,
    g_cluster.fromTicks = false;
 
    int rows = MathMax(5, InpClusterRows);
-   double rowBuy[], rowSell[], rowLo[];
-   ArrayResize(rowBuy, rows);
-   ArrayResize(rowSell, rows);
-   ArrayResize(rowLo, rows);
-   ArrayInitialize(rowBuy, 0);
-   ArrayInitialize(rowSell, 0);
+   g_cluster.rows = rows;
+   ArrayResize(g_cluster.rowBuy, rows);
+   ArrayResize(g_cluster.rowSell, rows);
+   ArrayResize(g_cluster.rowLo, rows);
+   ArrayInitialize(g_cluster.rowBuy, 0);
+   ArrayInitialize(g_cluster.rowSell, 0);
 
    ArrayResize(g_cluster.barDelta, bars + 1);
    ArrayInitialize(g_cluster.barDelta, 0);
@@ -314,9 +334,10 @@ void BuildCluster(const int need,
       if(l[b] < pmin) pmin = l[b];
      }
    if(pmax <= pmin) pmax = pmin + Point();
-   double rowSize = (pmax - pmin) / rows;
+   g_cluster.pmin = pmin;
+   g_cluster.rowSize = (pmax - pmin) / rows;
    for(int r = 0; r < rows; r++)
-      rowLo[r] = pmin + r * rowSize;
+      g_cluster.rowLo[r] = pmin + r * g_cluster.rowSize;
 
    bool done = false;
    if(InpUseRealTicks)
@@ -350,11 +371,11 @@ void BuildCluster(const int need,
             if(bi < 0) bi = 0;
 
             double vol = (ticks[k].volume > 0) ? (double)ticks[k].volume : 1.0;
-            int r = (int)((price - pmin) / rowSize);
+            int r = (int)((price - pmin) / g_cluster.rowSize);
             if(r < 0) r = 0;
             if(r >= rows) r = rows - 1;
-            if(buy) rowBuy[r] += vol;
-            else    rowSell[r] += vol;
+            if(buy) g_cluster.rowBuy[r] += vol;
+            else    g_cluster.rowSell[r] += vol;
             g_cluster.totalVol += vol;
             double d = buy ? vol : -vol;
             g_cluster.delta += d;
@@ -369,8 +390,8 @@ void BuildCluster(const int need,
         {
          double vol = (double)tv[b];
          if(vol <= 0) continue;
-         int rLo = (int)((l[b] - pmin) / rowSize);
-         int rHi = (int)((h[b] - pmin) / rowSize);
+         int rLo = (int)((l[b] - pmin) / g_cluster.rowSize);
+         int rHi = (int)((h[b] - pmin) / g_cluster.rowSize);
          if(rLo < 0) rLo = 0;
          if(rHi >= rows) rHi = rows - 1;
          if(rHi < rLo) rHi = rLo;
@@ -379,8 +400,8 @@ void BuildCluster(const int need,
          double per = vol / cnt;
          for(int r = rLo; r <= rHi; r++)
            {
-            rowBuy[r]  += per * buyShare;
-            rowSell[r] += per * (1.0 - buyShare);
+            g_cluster.rowBuy[r]  += per * buyShare;
+            g_cluster.rowSell[r] += per * (1.0 - buyShare);
            }
          g_cluster.totalVol += vol;
          double d = vol * (buyShare - (1.0 - buyShare));
@@ -393,23 +414,23 @@ void BuildCluster(const int need,
    double maxRow = 0;
    for(int r = 0; r < rows; r++)
      {
-      double v = rowBuy[r] + rowSell[r];
+      double v = g_cluster.rowBuy[r] + g_cluster.rowSell[r];
       if(v > maxRow) { maxRow = v; pocRow = r; }
      }
-   g_cluster.poc = rowLo[pocRow] + rowSize * 0.5;
+   g_cluster.poc = g_cluster.rowLo[pocRow] + g_cluster.rowSize * 0.5;
 
    double target = g_cluster.totalVol * 0.70;
    double acc = maxRow;
    int hi = pocRow, lo = pocRow;
    while(acc < target && (hi < rows - 1 || lo > 0))
      {
-      double up = (hi < rows - 1) ? rowBuy[hi + 1] + rowSell[hi + 1] : -1;
-      double dn = (lo > 0) ? rowBuy[lo - 1] + rowSell[lo - 1] : -1;
+      double up = (hi < rows - 1) ? g_cluster.rowBuy[hi + 1] + g_cluster.rowSell[hi + 1] : -1;
+      double dn = (lo > 0) ? g_cluster.rowBuy[lo - 1] + g_cluster.rowSell[lo - 1] : -1;
       if(up >= dn) { hi++; acc += up; }
       else         { lo--; acc += dn; }
      }
-   g_cluster.vah = rowLo[hi] + rowSize;
-   g_cluster.val = rowLo[lo];
+   g_cluster.vah = g_cluster.rowLo[hi] + g_cluster.rowSize;
+   g_cluster.val = g_cluster.rowLo[lo];
 
    g_cluster.lastDelta = g_cluster.barDelta[0];
    g_cluster.avgBarVol = (bars > 0) ? g_cluster.totalVol / (bars + 1) : g_cluster.totalVol;
@@ -1181,7 +1202,7 @@ void DrawStructure(const datetime &t[], const double &h[], const double &l[])
       string tn = PFX + "STRT_" + IntegerToString(i);
       double y = (ev.dir == 1) ? ev.p0 + atr * 0.3 : ev.p0 - atr * 0.3;
       ObjectCreate(0, tn, OBJ_TEXT, 0, ev.t1, y);
-      ObjectSetString(0, tn, OBJPROP_TEXT, ev.choch ? "CHoCH" : "BOS");
+      ObjectSetString(0, tn, OBJPROP_TEXT, ev.choch ? "СМЕНА ХАРАКТЕРА" : "ПРОБОЙ СТРУКТУРЫ");
       ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 7);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (ev.dir == 1) ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
@@ -1196,13 +1217,287 @@ void DrawStructure(const datetime &t[], const double &h[], const double &l[])
       string tn = PFX + "SWP_" + IntegerToString(i);
       double y = (sw.dir == -1) ? sw.price + atr * 0.25 : sw.price - atr * 0.25;
       ObjectCreate(0, tn, OBJ_TEXT, 0, sw.time, y);
-      ObjectSetString(0, tn, OBJPROP_TEXT, "SWEEP");
+      ObjectSetString(0, tn, OBJPROP_TEXT, "СНЯТИЕ СТОПОВ");
       ObjectSetInteger(0, tn, OBJPROP_COLOR, clrDarkOrchid);
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 6);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (sw.dir == -1) ? ANCHOR_LOWER : ANCHOR_UPPER);
       ObjectSetInteger(0, tn, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, tn, OBJPROP_HIDDEN, true);
      }
+  }
+//+------------------------------------------------------------------+
+//| Скрытые развороты: экстремум против потока = поглощение          |
+//+------------------------------------------------------------------+
+void FindHidden(const int need, const double &h[], const double &l[],
+                const double &c[], const datetime &t[])
+  {
+   int scan = MathMin(100, need - 12);
+   double thr = g_cluster.fromTicks ? 0.5 : 0.12;
+   int lastB = 100000;
+
+   for(int b = scan; b >= 1; b--)
+     {
+      if(lastB != 100000 && b - lastB < 5) continue;
+      int w0 = b + 1;
+      int w1 = MathMin(b + 10, need - 1);
+      if(w1 <= w0) continue;
+      double ll = l[ArrayMinimum(l, w0, w1 - w0 + 1)];
+      double hh = h[ArrayMaximum(h, w0, w1 - w0 + 1)];
+      int bD = MathMin(b, g_cluster.bars);
+      double dBar = g_cluster.barDelta[bD];
+
+      if(l[b] < ll && dBar > thr * g_cluster.avgBarVol)
+        {
+         AddHidden(t[b], l[b], 1);
+         lastB = b;
+        }
+      else if(h[b] > hh && dBar < -thr * g_cluster.avgBarVol)
+        {
+         AddHidden(t[b], h[b], -1);
+         lastB = b;
+        }
+     }
+  }
+//+------------------------------------------------------------------+
+void AddHidden(const datetime time, const double price, const int dir)
+  {
+   if(g_hiddenCount >= 12) return;
+   ArrayResize(g_hidden, g_hiddenCount + 1);
+   g_hidden[g_hiddenCount].time = time;
+   g_hidden[g_hiddenCount].price = price;
+   g_hidden[g_hiddenCount].dir = dir;
+   g_hiddenCount++;
+  }
+//+------------------------------------------------------------------+
+void DrawHidden(const datetime &t[])
+  {
+   ObjectsDeleteAll(0, PFX + "HID_");
+   for(int i = 0; i < g_hiddenCount; i++)
+     {
+      SSignal hg = g_hidden[i];
+      string nm = PFX + "HID_" + IntegerToString(i);
+      double y = (hg.dir == 1) ? hg.price - g_atr * 0.2 : hg.price + g_atr * 0.2;
+      ObjectCreate(0, nm, OBJ_TEXT, 0, hg.time, y);
+      ObjectSetString(0, nm, OBJPROP_TEXT, (hg.dir == 1) ? "СКРЫТАЯ ПОКУПКА" : "СКРЫТАЯ ПРОДАЖА");
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, (hg.dir == 1) ? clrMediumSeaGreen : clrIndianRed);
+      ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 7);
+      ObjectSetInteger(0, nm, OBJPROP_ANCHOR, (hg.dir == 1) ? ANCHOR_UPPER : ANCHOR_LOWER);
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+     }
+  }
+//+------------------------------------------------------------------+
+//| Скальп-сигналы: отбой от границ стоимостной зоны                 |
+//+------------------------------------------------------------------+
+void FindScalps(const int need, const double &o[], const double &h[], const double &l[],
+                const double &c[], const datetime &t[])
+  {
+   int scan = MathMin(40, g_cluster.bars);
+   int lastB = 100000;
+
+   for(int b = scan; b >= 1; b--)
+     {
+      if(lastB != 100000 && b - lastB < 3) continue;
+      double dBar = g_cluster.barDelta[b];
+
+      if(h[b] >= g_cluster.vah - g_atr * 0.15 && c[b] < g_cluster.vah &&
+         c[b] < o[b] && dBar < 0)
+        {
+         AddScalp(t[b], h[b], -1,
+                  "Скальп: отбой от верхней границы зоны стоимости, продажи давят",
+                  h[b] + g_atr, h[b] - 2.0 * g_atr);
+         lastB = b;
+         continue;
+        }
+      if(l[b] <= g_cluster.val + g_atr * 0.15 && c[b] > g_cluster.val &&
+         c[b] > o[b] && dBar > 0)
+        {
+         AddScalp(t[b], l[b], 1,
+                  "Скальп: отбой от нижней границы зоны стоимости, покупки давят",
+                  l[b] - g_atr, l[b] + 2.0 * g_atr);
+         lastB = b;
+        }
+     }
+  }
+//+------------------------------------------------------------------+
+void AddScalp(const datetime time, const double price, const int dir,
+              const string reason, const double sl, const double tp)
+  {
+   if(g_scalpCount >= 8) return;
+   ArrayResize(g_scalps, g_scalpCount + 1);
+   g_scalps[g_scalpCount].time = time;
+   g_scalps[g_scalpCount].price = price;
+   g_scalps[g_scalpCount].dir = dir;
+   g_scalps[g_scalpCount].reason = reason;
+   g_scalps[g_scalpCount].sl = sl;
+   g_scalps[g_scalpCount].tp = tp;
+   g_scalpCount++;
+  }
+//+------------------------------------------------------------------+
+void DrawScalps(const datetime &t[])
+  {
+   ObjectsDeleteAll(0, PFX + "SCP_");
+   for(int i = 0; i < g_scalpCount; i++)
+     {
+      SSignal sg = g_scalps[i];
+      string nm = PFX + "SCP_" + IntegerToString(i);
+      double offset = g_atr * 0.25;
+      ObjectCreate(0, nm, OBJ_ARROW, 0, sg.time, sg.price);
+      ObjectSetInteger(0, nm, OBJPROP_ARROWCODE, (sg.dir == 1) ? 233 : 234);
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, (sg.dir == 1) ? clrAqua : clrViolet);
+      ObjectSetInteger(0, nm, OBJPROP_WIDTH, 1);
+      if(sg.dir == 1)
+        {
+         ObjectSetDouble(0, nm, OBJPROP_PRICE, sg.price - offset);
+         ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_TOP);
+        }
+      else
+        {
+         ObjectSetDouble(0, nm, OBJPROP_PRICE, sg.price + offset);
+         ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_BOTTOM);
+        }
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
+                      StringFormat("%s\nSL %s   TP %s\nЭкспирация: 2-4 бара",
+                                   sg.reason,
+                                   DoubleToString(sg.sl, _Digits),
+                                   DoubleToString(sg.tp, _Digits)));
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, nm, OBJPROP_BACK, false);
+     }
+  }
+//+------------------------------------------------------------------+
+//| Скопления объёма: где трейдеры набирали позиции                  |
+//+------------------------------------------------------------------+
+void DrawAccum(const double price, const datetime &t[])
+  {
+   ObjectsDeleteAll(0, PFX + "ACC_");
+   double maxRow = 0;
+   for(int r = 0; r < g_cluster.rows; r++)
+     {
+      double v = g_cluster.rowBuy[r] + g_cluster.rowSell[r];
+      if(v > maxRow) maxRow = v;
+     }
+   if(maxRow <= 0) return;
+
+   int found = 0;
+   for(int r = 0; r < g_cluster.rows && found < 4; r++)
+     {
+      double vol = g_cluster.rowBuy[r] + g_cluster.rowSell[r];
+      if(vol < maxRow * 0.55) continue;
+      double center = g_cluster.rowLo[r] + g_cluster.rowSize * 0.5;
+      double dom = g_cluster.rowBuy[r] - g_cluster.rowSell[r];
+      if(MathAbs(dom) < vol * 0.15) continue;
+      bool isBuy = (dom > 0);
+      if(isBuy && center >= price) continue;
+      if(!isBuy && center <= price) continue;
+
+      string nm = PFX + "ACC_" + IntegerToString(r);
+      ObjectCreate(0, nm, OBJ_TEXT, 0, t[MathMin(8, ArraySize(t) - 1)], center);
+      ObjectSetString(0, nm, OBJPROP_TEXT,
+                      isBuy ? StringFormat("СКУПКА %.0f", vol)
+                            : StringFormat("РАЗДАЧА %.0f", vol));
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, isBuy ? clrMediumSeaGreen : clrOrchid);
+      ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 7);
+      ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_RIGHT);
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      found++;
+     }
+  }
+//+------------------------------------------------------------------+
+//| Блок решений: режим, цель, выдержка, экспирация (снизу слева)    |
+//+------------------------------------------------------------------+
+void DrawAdvice(const double price)
+  {
+   ObjectsDeleteAll(0, PFX + "ADV_");
+
+   double dNorm = (g_cluster.totalVol > 0) ? g_cluster.delta / g_cluster.totalVol : 0;
+   double range = g_cluster.vah - g_cluster.val;
+   bool inBalance = (range > 0 && price > g_cluster.val + 0.25 * range &&
+                     price < g_cluster.vah - 0.25 * range);
+
+   string regime;
+   color rc;
+   if(inBalance && MathAbs(dNorm) < 0.2)      { regime = "ФЛЕТ / РАВНОВЕСИЕ"; rc = clrSilver; }
+   else if(g_cluster.probUp > 0.60)            { regime = "ДАВЛЕНИЕ ВВЕРХ";    rc = InpColorBull; }
+   else if(g_cluster.probUp < 0.40)            { regime = "ДАВЛЕНИЕ ВНИЗ";    rc = InpColorBear; }
+   else                                        { regime = "БОРЬБА У РАВНОВЕСИЯ"; rc = clrSilver; }
+
+   string dDir = (g_cluster.delta >= 0) ? "покупки" : "продажи";
+   AdvLabel(0, StringFormat("Режим: %s · Дельта %+.0f (%s давят)",
+                            regime, g_cluster.delta, dDir), rc);
+
+   int tgt = -1;
+   double tgtDist = DBL_MAX;
+   double tgtPrice = 0;
+   for(int i = 0; i < g_levelCount; i++)
+     {
+      double lp = g_levels[i].price;
+      if(g_levels[i].isSlant) lp = lp + g_levels[i].slope * (double)g_levels[i].anchorIdx;
+      double d = MathAbs(price - lp);
+      if(d < tgtDist) { tgtDist = d; tgt = i; tgtPrice = lp; }
+     }
+
+   int barsTo = 0;
+   int mins = 0;
+   if(tgt >= 0)
+     {
+      SLevel lv = g_levels[tgt];
+      string role = lv.broken ? "Пробитый" : (lv.type == 1 ? "Поддержка" : "Сопротивление");
+      string effect = (lv.breakProb > 0.6) ? "пропустит" :
+                      (lv.strength > 0.6 ? "задержит" : "50/50");
+      double align = (lv.type == 1) ? dNorm : -dNorm;
+      double speed = g_atr * ((align > 0) ? 0.35 : 0.18);
+      barsTo = (int)MathCeil(tgtDist / MathMax(speed, Point()));
+      mins = barsTo * PeriodSeconds() / 60;
+      AdvLabel(1, StringFormat("Цель: %s %s · %s (сил. %.0f%%) · ~%d бар. ≈ %d мин",
+                               role, DoubleToString(tgtPrice, _Digits), effect,
+                               MathMax(lv.strength, lv.breakProb) * 100, barsTo, mins),
+               (lv.type == 1) ? InpColorSupport : InpColorResist);
+
+      string advice;
+      color ac;
+      if(tgtDist < g_atr * 0.3 && lv.breakProb > 0.6)
+        { advice = "ЖДАТЬ ПРОБОЙ · вход только после ретеста"; ac = clrGold; }
+      else if(tgtDist < g_atr * 0.3 && lv.strength > 0.6)
+        { advice = "ГОТОВИТЬСЯ К ОТБОЮ · ждите разворотный бар"; ac = InpColorBull; }
+      else if(inBalance)
+        { advice = "ВЫЖДАТЬ · цена в равновесии, работайте от границ зоны"; ac = clrSilver; }
+      else
+        { advice = StringFormat("ДЕЙСТВОВАТЬ ПО СТРЕЛКАМ · экспирация ~%d бар. (%d мин)",
+                                barsTo, mins); ac = InpColorText; }
+      AdvLabel(2, "Совет: " + advice, ac);
+     }
+   else
+      AdvLabel(1, "Цель: уровни не найдены", clrSilver);
+
+   if(g_scalpCount > 0)
+     {
+      SSignal sg = g_scalps[g_scalpCount - 1];
+      AdvLabel(3, StringFormat("Скальп: %s @ %s · экспирация 2-4 бара",
+                               (sg.dir == 1) ? "покупка" : "продажа",
+                               DoubleToString(sg.price, _Digits)),
+               (sg.dir == 1) ? clrAqua : clrViolet);
+     }
+   else
+      AdvLabel(3, "Скальп: ждите отбоя от границ зоны стоимости", clrGray);
+  }
+//+------------------------------------------------------------------+
+void AdvLabel(const int line, const string text, const color col)
+  {
+   string nm = PFX + "ADV_L" + IntegerToString(line);
+   ObjectCreate(0, nm, OBJ_LABEL, 0, 0, 0);
+   ObjectSetInteger(0, nm, OBJPROP_CORNER, CORNER_LEFT_LOWER);
+   ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_LEFT_LOWER);
+   ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, 10);
+   ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 6 + line * 17);
+   ObjectSetString(0, nm, OBJPROP_TEXT, text);
+   ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
+   ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 9);
+   ObjectSetString(0, nm, OBJPROP_FONT, "Arial");
+   ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
   }
 //+------------------------------------------------------------------+
 //| Алерты: подход, пробой, новый сигнал                             |
