@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "5.00"
+#property version   "5.10"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -39,9 +39,9 @@ input group "=== Сигналы входа ==="
 input bool   InpShowSignals    = true;    // Стрелки точек входа
 input int    InpSignalLookback = 150;     // Глубина поиска сигналов, баров
 input int    InpMaxSignals     = 25;      // Максимум стрелок на графике
-input double InpSignalStrMin   = 0.55;    // Мин. сила уровня для отбоя (0..1)
-input color  InpColorBuyArrow  = clrLime;      // Стрелка покупки
-input color  InpColorSellArrow = clrRed;       // Стрелка продажи
+input double InpSignalStrMin   = 0.48;    // Мин. сила уровня для отбоя (0..1)
+input color  InpColorBuyArrow  = C'60,190,140';    // Стрелка покупки
+input color  InpColorSellArrow = C'225,110,110';   // Стрелка продажи
 input bool   InpShowZones      = true;    // Зоны спроса/предложения
 input double InpZoneATR        = 0.25;    // Полутолщина зоны, доли ATR
 input group "=== Структура рынка (SMC) ==="
@@ -57,14 +57,14 @@ input bool   InpUseRealTicks   = true;    // Реальные тики (точн
 input int    InpClusterBars    = 60;      // Баров в профиле
 input int    InpClusterRows    = 24;      // Строк профиля по цене
 input group "=== Отображение ==="
-input color  InpColorSupport   = C'64,130,220';    // Поддержка
-input color  InpColorResist    = C'235,105,105';   // Сопротивление
-input color  InpColorSlant     = C'225,165,95';    // Косые уровни
-input color  InpColorRound     = C'100,120,150';   // Круглые уровни
-input color  InpColorBroken    = C'95,105,120';    // Пробитые уровни
-input color  InpColorText      = C'190,205,230';   // Основной текст
-input color  InpColorBull      = C'0,210,125';     // Бычий акцент
-input color  InpColorBear      = C'245,95,95';     // Медвежий акцент
+input color  InpColorSupport   = C'70,115,185';    // Поддержка
+input color  InpColorResist    = C'200,115,115';   // Сопротивление
+input color  InpColorSlant     = C'175,155,105';   // Косые уровни
+input color  InpColorRound     = C'90,105,135';    // Круглые уровни
+input color  InpColorBroken    = C'85,95,115';     // Пробитые уровни
+input color  InpColorText      = C'165,185,215';   // Основной текст
+input color  InpColorBull      = C'75,185,135';    // Бычий акцент
+input color  InpColorBear      = C'225,115,115';   // Медвежий акцент
 input int    InpLabelFontSize  = 7;       // Размер подписей уровней
 input bool   InpGradientBG     = true;    // Градиентный фон (премиум)
 input group "=== Доп. анализ ==="
@@ -182,6 +182,9 @@ SFVG     g_fvg[];
 int      g_fvgCount = 0;
 SSignal  g_divs[];
 int      g_divCount = 0;
+string   g_newsText = "";
+datetime g_newsAt = 0;
+int      g_newsLevel = 0;
 
 double   g_pPrice[MAX_STORED];
 int      g_pOrigType[MAX_STORED];
@@ -205,8 +208,8 @@ int OnInit()
    ChartSetInteger(0, CHART_COLOR_GRID, C'25,35,55');
    ChartSetInteger(0, CHART_COLOR_CHART_UP, C'0,200,120');
    ChartSetInteger(0, CHART_COLOR_CHART_DOWN, C'235,80,80');
-   ChartSetInteger(0, CHART_COLOR_CANDLE_BULL, C'0,200,120');
-   ChartSetInteger(0, CHART_COLOR_CANDLE_BEAR, C'235,80,80');
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BULL, C'0,175,110');
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BEAR, C'220,85,85');
    ChartSetInteger(0, CHART_COLOR_CHART_LINE, C'120,140,170');
    ChartSetInteger(0, CHART_COLOR_BID, C'90,110,150');
    ChartSetInteger(0, CHART_COLOR_ASK, C'150,95,95');
@@ -258,8 +261,8 @@ void UpdateBackground()
    uint pixels[];
    if(ArrayResize(pixels, w * hpx) != w * hpx) return;
 
-   int rT = 16, gT = 25, bT = 46;
-   int rB = 7,  gB = 11, bB = 20;
+   int rT = 12, gT = 24, bT = 46;
+   int rB = 5,  gB = 9,  bB = 16;
    for(int y = 0; y < hpx; y++)
      {
       double k = (double)y / (double)hpx;
@@ -377,6 +380,8 @@ void UpdateAll(const int rates_total,
    FindScalps(need, o, h, l, c, t);
    if(InpShowImbalance) FindImbalance(need, h, l, t);
    if(InpShowDiverg) FindDivergence(need, h, l, t);
+   FindFVGEntries(need, o, h, l, c, t);
+   UpdateNews();
    DrawLevels(need, t);
    if(InpShowBOS || InpShowSweeps) DrawStructure(t, h, l);
    if(InpShowSignals) DrawSignals(t);
@@ -884,19 +889,19 @@ void FindSignals(const int need,
          double dBar = g_cluster.barDelta[bDelta];
          bool hasDelta = (b <= g_cluster.bars);
 
-         if(lastSigBar[i] > -50000 && b - lastSigBar[i] < 5) continue;
+         if(lastSigBar[i] > -50000 && b - lastSigBar[i] < 4) continue;
 
          if(lv.type == 1 && !lv.broken)
            {
-            bool touched = (l[b] <= L + tol * 0.8) && (c[b] > L);
-            bool bullish = (c[b] > o[b]) && ((MathMin(o[b], c[b]) - l[b]) >= 0.45 * (h[b] - l[b]));
+            bool touched = (l[b] <= L + tol * 1.0) && (c[b] > L);
+            bool bullish = (c[b] > o[b]) && ((MathMin(o[b], c[b]) - l[b]) >= 0.35 * (h[b] - l[b]));
             bool absorb = !hasDelta || (dBar > 0);
             bool htfOk = (htfFilter >= 0);
             if(touched && bullish && absorb && htfOk && lv.strength >= InpSignalStrMin)
               {
                AddSignal(t[b], l[b], 1,
-                         StringFormat("Отбой от S %s (x%d, сила %.0f%%) + абсорбция покупками",
-                                      DoubleToString(L, _Digits), lv.touches, lv.strength * 100),
+                         StringFormat("Отбой от поддержки %s: сила %.0f%%, покупки поглотили продажи",
+                                      DoubleToString(L, _Digits), lv.strength * 100),
                          L - g_atr * 1.0, L + g_atr * 2.0);
                lastSigBar[i] = b;
                continue;
@@ -905,15 +910,15 @@ void FindSignals(const int need,
 
          if(lv.type == -1 && !lv.broken)
            {
-            bool touched = (h[b] >= L - tol * 0.8) && (c[b] < L);
-            bool bearish = (c[b] < o[b]) && ((h[b] - MathMax(o[b], c[b])) >= 0.45 * (h[b] - l[b]));
+            bool touched = (h[b] >= L - tol * 1.0) && (c[b] < L);
+            bool bearish = (c[b] < o[b]) && ((h[b] - MathMax(o[b], c[b])) >= 0.35 * (h[b] - l[b]));
             bool absorb = !hasDelta || (dBar < 0);
             bool htfOk = (htfFilter <= 0);
             if(touched && bearish && absorb && htfOk && lv.strength >= InpSignalStrMin)
               {
                AddSignal(t[b], h[b], -1,
-                         StringFormat("Отбой от R %s (x%d, сила %.0f%%) + абсорбция продажами",
-                                      DoubleToString(L, _Digits), lv.touches, lv.strength * 100),
+                         StringFormat("Отбой от сопротивления %s: сила %.0f%%, продажи поглотили покупки",
+                                      DoubleToString(L, _Digits), lv.strength * 100),
                          L + g_atr * 1.0, L - g_atr * 2.0);
                lastSigBar[i] = b;
                continue;
@@ -1070,9 +1075,12 @@ void DrawLevels(const int need, const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_BACK, true);
 
       string txt = LevelText(lv, curPrice);
+      string tip = LevelTooltip(lv);
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
       string tn = PFX + "TXT_" + IntegerToString(i);
       ObjectCreate(0, tn, OBJ_TEXT, 0, now + 1 * ps, curPrice);
       ObjectSetString(0, tn, OBJPROP_TEXT, txt);
+      ObjectSetString(0, tn, OBJPROP_TOOLTIP, tip);
       ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, InpLabelFontSize);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, ANCHOR_LEFT);
@@ -1140,10 +1148,36 @@ string LevelText(const SLevel &lv, const double curPrice)
       else                    { act = "ОТБОЙ";  prob = lv.strength; }
      }
 
-   string res = StringFormat("%s %s  x%d  %s %.0f%%",
-                             tag, DoubleToString(curPrice, _Digits),
-                             lv.touches, act, prob * 100.0);
+   string res = StringFormat("%s %s · %s %.0f%%",
+                             tag, DoubleToString(curPrice, _Digits), act, prob * 100.0);
    return(res);
+  }
+//+------------------------------------------------------------------+
+string LevelTooltip(const SLevel &lv)
+  {
+   string what;
+   if(lv.broken)
+      what = (lv.type == 1) ? "Пробитое сопротивление — теперь работает как поддержка"
+                            : "Пробитая поддержка — теперь работает как сопротивление";
+   else if(lv.isRound)
+      what = "Круглый психологический уровень: вокруг много отложенных ордеров и стопов, возможны ложные проколы";
+   else if(lv.isSlant)
+      what = (lv.type == 1) ? "Косая поддержка (трендовая линия по минимумам)"
+                            : "Косое сопротивление (трендовая линия по максимумам)";
+   else
+      what = (lv.type == 1) ? "Поддержка: цена здесь разворачивалась вверх"
+                            : "Сопротивление: цена здесь разворачивалась вниз";
+
+   string act;
+   if(lv.broken)
+      act = "Уровень пробит — цена будет от него отбиваться уже в новой роли.";
+   else if(lv.breakProb >= 0.5)
+      act = StringFormat("Проценты = вероятность. ПРОБОЙ %.0f%% — не ловите отбой: ждите закрытие бара за уровнем и входите на возврате к нему (ретест).",
+                         lv.breakProb * 100.0);
+   else
+      act = StringFormat("Проценты = вероятность. ОТБОЙ %.0f%% — ждите зелёную/красную стрелку у уровня и входите по ней; стоп ставьте сразу за уровень.",
+                         lv.strength * 100.0);
+   return(what + ". " + act);
   }
 //+------------------------------------------------------------------+
 //| Старшие таймфреймы: тренд по EMA50, аккуратные бейджи слева      |
@@ -1180,6 +1214,8 @@ void DrawHTF()
       ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
       ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 10);
       ObjectSetString(0, nm, OBJPROP_FONT, "Arial Black");
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
+                      "Тренд старшего таймфрейма по EMA50. Сигналы против этого направления отфильтрованы — торгуйте в сторону бейджа.");
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       line++;
@@ -1297,6 +1333,14 @@ void DrawStructure(const datetime &t[], const double &h[], const double &l[])
       double y = (ev.dir == 1) ? ev.p0 + atr * 0.3 : ev.p0 - atr * 0.3;
       ObjectCreate(0, tn, OBJ_TEXT, 0, ev.t1, y);
       ObjectSetString(0, tn, OBJPROP_TEXT, ev.choch ? "СМЕНА ХАРАКТЕРА" : "ПРОБОЙ СТРУКТУРЫ");
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
+                      ev.choch
+                      ? "СМЕНА ХАРАКТЕРА: первый пробой против текущего тренда — ранний признак разворота. Не входите сразу: ждите стрелку или следующий пробой в новую сторону."
+                      : "ПРОБОЙ СТРУКТУРЫ: цена пробила предыдущий максимум/минимум — тренд продолжается. Работайте по направлению пробоя, откат к линии — точка входа.");
+      ObjectSetString(0, tn, OBJPROP_TOOLTIP,
+                      ev.choch
+                      ? "СМЕНА ХАРАКТЕРА: первый пробой против текущего тренда — ранний признак разворота. Не входите сразу: ждите стрелку или следующий пробой в новую сторону."
+                      : "ПРОБОЙ СТРУКТУРЫ: цена пробила предыдущий максимум/минимум — тренд продолжается. Работайте по направлению пробоя, откат к линии — точка входа.");
       ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 7);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (ev.dir == 1) ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
@@ -1312,7 +1356,9 @@ void DrawStructure(const datetime &t[], const double &h[], const double &l[])
       double y = (sw.dir == -1) ? sw.price + atr * 0.25 : sw.price - atr * 0.25;
       ObjectCreate(0, tn, OBJ_TEXT, 0, sw.time, y);
       ObjectSetString(0, tn, OBJPROP_TEXT, "СНЯТИЕ СТОПОВ");
-      ObjectSetInteger(0, tn, OBJPROP_COLOR, clrDarkOrchid);
+      ObjectSetString(0, tn, OBJPROP_TOOLTIP,
+                      "СНЯТИЕ СТОПОВ: цена проколола уровень и закрылась обратно. Крупный игрок собрал стопы — здесь часто начинается разворот. Ищите вход от уровня в обратную сторону.");
+      ObjectSetInteger(0, tn, OBJPROP_COLOR, C'170,130,200');
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 6);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (sw.dir == -1) ? ANCHOR_LOWER : ANCHOR_UPPER);
       ObjectSetInteger(0, tn, OBJPROP_SELECTABLE, false);
@@ -1373,6 +1419,21 @@ void DrawHidden(const datetime &t[])
       double y = (hg.dir == 1) ? hg.price - g_atr * 0.2 : hg.price + g_atr * 0.2;
       ObjectCreate(0, nm, OBJ_TEXT, 0, hg.time, y);
       ObjectSetString(0, nm, OBJPROP_TEXT, (hg.dir == 1) ? "СКРЫТАЯ ПОКУПКА" : "СКРЫТАЯ ПРОДАЖА");
+      string tip = (hg.dir == 1)
+                   ? "СКРЫТАЯ ПОКУПКА: цена обновила минимум, но объёмные покупки поглотили продажи — крупный участник набирает лонг. Вероятен разворот вверх."
+                   : "СКРЫТАЯ ПРОДАЖА: цена обновила максимум, но объёмные продажи поглотили покупки — крупный участник набирает шорт. Вероятен разворот вниз.";
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
+      string an = PFX + "HIDA_" + IntegerToString(i);
+      ObjectCreate(0, an, OBJ_ARROW, 0, hg.time, hg.price);
+      ObjectSetInteger(0, an, OBJPROP_ARROWCODE, (hg.dir == 1) ? 233 : 234);
+      ObjectSetInteger(0, an, OBJPROP_COLOR, (hg.dir == 1) ? clrMediumSeaGreen : clrIndianRed);
+      ObjectSetInteger(0, an, OBJPROP_WIDTH, 1);
+      double aoff = g_atr * 0.3;
+      ObjectSetDouble(0, an, OBJPROP_PRICE, (hg.dir == 1) ? hg.price - aoff : hg.price + aoff);
+      ObjectSetInteger(0, an, OBJPROP_ANCHOR, (hg.dir == 1) ? ANCHOR_TOP : ANCHOR_BOTTOM);
+      ObjectSetString(0, an, OBJPROP_TOOLTIP, tip);
+      ObjectSetInteger(0, an, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, an, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_COLOR, (hg.dir == 1) ? clrMediumSeaGreen : clrIndianRed);
       ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 7);
       ObjectSetInteger(0, nm, OBJPROP_ANCHOR, (hg.dir == 1) ? ANCHOR_UPPER : ANCHOR_LOWER);
@@ -1442,7 +1503,7 @@ void DrawScalps(const datetime &t[])
       double offset = g_atr * 0.25;
       ObjectCreate(0, nm, OBJ_ARROW, 0, sg.time, sg.price);
       ObjectSetInteger(0, nm, OBJPROP_ARROWCODE, (sg.dir == 1) ? 233 : 234);
-      ObjectSetInteger(0, nm, OBJPROP_COLOR, (sg.dir == 1) ? clrAqua : clrViolet);
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, (sg.dir == 1) ? C'110,190,205' : C'175,140,205');
       ObjectSetInteger(0, nm, OBJPROP_WIDTH, 1);
       if(sg.dir == 1)
         {
@@ -1498,9 +1559,49 @@ void DrawAccum(const double price, const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_COLOR, isBuy ? clrMediumSeaGreen : clrOrchid);
       ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 7);
       ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_RIGHT);
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
+                      isBuy
+                      ? "СКУПКА: ценовая зона, где крупные участники набирали покупки — работает как поддержка, отсюда цена часто отскакивает."
+                      : "РАЗДАЧА: ценовая зона, где крупные участники раздавали позиции — работает как сопротивление, сюда цена часто упирается.");
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       found++;
+     }
+  }
+//+------------------------------------------------------------------+
+//| Входы от дисбалансов: цена вернулась в незаполненный FVG         |
+//+------------------------------------------------------------------+
+void FindFVGEntries(const int need, const double &o[], const double &h[], const double &l[],
+                    const double &c[], const datetime &t[])
+  {
+   int n = ArraySize(g_fvg);
+   int startF = MathMax(0, n - 4);
+   for(int f = startF; f < n; f++)
+     {
+      SFVG zg = g_fvg[f];
+      double mid = (zg.p1 + zg.p2) * 0.5;
+      for(int b = MathMin(30, need - 2); b >= 1; b--)
+        {
+         if(t[b] > zg.t2) continue;
+         bool touch = (l[b] <= zg.p2 && h[b] >= zg.p1);
+         if(!touch) continue;
+         int bD = MathMin(b, g_cluster.bars);
+         double dBar = g_cluster.barDelta[bD];
+         if(zg.dir == 1 && c[b] > mid && dBar > 0)
+           {
+            AddSignal(t[b], mid, 1,
+                      "Вход от дисбаланса (FVG): цена вернулась в зону неэффективности, покупки подтверждают",
+                      zg.p1 - g_atr, mid + 2.0 * g_atr);
+            break;
+           }
+         if(zg.dir == -1 && c[b] < mid && dBar < 0)
+           {
+            AddSignal(t[b], mid, -1,
+                      "Вход от дисбаланса (FVG): цена вернулась в зону неэффективности, продажи подтверждают",
+                      zg.p2 + g_atr, mid - 2.0 * g_atr);
+            break;
+           }
+        }
      }
   }
 //+------------------------------------------------------------------+
@@ -1637,6 +1738,62 @@ void DrawDivergence(const datetime &t[])
      }
   }
 //+------------------------------------------------------------------+
+//| Новости: экономический календарь MT5, важные события по валютам  |
+//+------------------------------------------------------------------+
+void UpdateNews()
+  {
+   static datetime lastCheck = 0;
+   if(TimeCurrent() - lastCheck < 60) return;
+   lastCheck = TimeCurrent();
+   g_newsLevel = 0;
+   g_newsText = "";
+   g_newsAt = 0;
+
+   string base = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_BASE);
+   string quote = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_PROFIT);
+   if(base == "" && quote == "") return;
+
+   MqlCalendarValue vals[];
+   if(!CalendarValueHistory(vals, TimeCurrent() - 30 * 60, TimeCurrent() + 48 * 3600)) return;
+   int n = ArraySize(vals);
+
+   datetime bestTime = 0;
+   int bestLevel = 0;
+   string bestName = "";
+   string bestCur = "";
+   for(int i = 0; i < n; i++)
+     {
+      MqlCalendarEvent ev;
+      if(!CalendarEventById(vals[i].event_id, ev)) continue;
+      if(ev.importance < CALENDAR_IMPORTANCE_MODERATE) continue;
+      MqlCalendarCountry cn;
+      if(!CalendarCountryById(ev.country_id, cn)) continue;
+      if(cn.currency != base && cn.currency != quote) continue;
+      if(bestTime == 0 || vals[i].time < bestTime)
+        {
+         bestTime = vals[i].time;
+         bestLevel = (ev.importance == CALENDAR_IMPORTANCE_HIGH) ? 2 : 1;
+         bestName = ev.name;
+         bestCur = cn.currency;
+        }
+     }
+   if(bestTime == 0) return;
+
+   long diff = (long)(bestTime - TimeCurrent());
+   g_newsAt = bestTime;
+   g_newsLevel = bestLevel;
+   if(diff > 0)
+      g_newsText = StringFormat("НОВОСТЬ %s (%s) через %d мин — %s",
+                                bestName, bestCur, (int)(diff / 60),
+                                (bestLevel == 2) ? "НЕ ТОРГОВАТЬ" : "возможна волатильность");
+   else
+     {
+      g_newsText = StringFormat("НОВОСТЬ %s (%s) вышла %d мин назад — выждите",
+                                bestName, bestCur, (int)(-diff / 60));
+      if(-diff < 15 * 60) g_newsLevel = 2;
+     }
+  }
+//+------------------------------------------------------------------+
 //| Блок решений: режим, цель, выдержка, экспирация (снизу слева)    |
 //+------------------------------------------------------------------+
 void DrawAdvice(const double price)
@@ -1668,7 +1825,8 @@ void DrawAdvice(const double price)
         }
      }
    AdvLabel(0, StringFormat("Режим: %s · Дельта %+.0f (%s давят)%s",
-                            regime, g_cluster.delta, dDir, htfStr), rc);
+                            regime, g_cluster.delta, dDir, htfStr), rc,
+            "Режим рынка: куда сейчас давит объём. Дельта = разница объёмов покупок и продаж по тикам. Плюс — покупатели сильнее, минус — продавцы.");
 
    int tgt = -1;
    double tgtDist = DBL_MAX;
@@ -1696,7 +1854,8 @@ void DrawAdvice(const double price)
       AdvLabel(1, StringFormat("Цель: %s %s · %s (сил. %.0f%%) · ~%d бар. ≈ %d мин",
                                role, DoubleToString(tgtPrice, _Digits), effect,
                                MathMax(lv.strength, lv.breakProb) * 100, barsTo, mins),
-               (lv.type == 1) ? InpColorSupport : InpColorResist);
+               (lv.type == 1) ? InpColorSupport : InpColorResist,
+               "Ближайший уровень-цель. «Задержит» — у уровня будет борьба, цена вряд ли пройдёт сразу. «Пропустит» — вероятен пробой. Время = расчёт хода до цели: ориентир, какую экспирацию выбирать.");
 
       string advice;
       color ac;
@@ -1709,7 +1868,8 @@ void DrawAdvice(const double price)
       else
         { advice = StringFormat("ДЕЙСТВОВАТЬ ПО СТРЕЛКАМ · экспирация ~%d бар. (%d мин)",
                                 barsTo, mins); ac = InpColorText; }
-      AdvLabel(2, "Совет: " + advice, ac);
+      AdvLabel(2, "Совет: " + advice, ac,
+               "Конкретное действие сейчас. «Ждать пробой» — не входите до закрытия бара за уровнем. «Готовиться к отбою» — входите только по стрелке. «Выждать» — рынок без чёткого движения, сделки рискованны.");
      }
    else
       AdvLabel(1, "Цель: уровни не найдены", clrSilver);
@@ -1720,13 +1880,23 @@ void DrawAdvice(const double price)
       AdvLabel(3, StringFormat("Скальп: %s @ %s · экспирация 2-4 бара",
                                (sg.dir == 1) ? "покупка" : "продажа",
                                DoubleToString(sg.price, _Digits)),
-               (sg.dir == 1) ? clrAqua : clrViolet);
+               (sg.dir == 1) ? C'110,190,205' : C'175,140,205',
+               "Быстрая сделка для малой экспирации: отбой от границы зоны стоимости с подтверждением дельтой. Голубые стрелки — покупка, фиолетовые — продажа.");
      }
    else
-      AdvLabel(3, "Скальп: ждите отбоя от границ зоны стоимости", clrGray);
+      AdvLabel(3, "Скальп: ждите отбоя от границ зоны стоимости", clrGray,
+               "Быстрые сделки появляются на отбое от верхней/нижней границы зоны стоимости (VA) с подтверждением дельтой.");
+
+   if(g_newsLevel > 0)
+      AdvLabel(4, g_newsText,
+               (g_newsLevel == 2) ? C'235,110,110' : clrGold,
+               "Экономический календарь MT5. За 30 минут до важной новости и 15 минут после не открывайте сделки: спред расширяется, цена делает резкие выбросы в обе стороны.");
+
+   AdvLabel(5, "% = вероятность события · наведите курсор на любую стрелку/линию — подсказка", clrGray,
+            "Все проценты на графике — вероятность: «ОТБОЙ 74%» означает, что цена с такой вероятностью отскочит от уровня. У каждой стрелки в подсказке есть точка входа, стоп и цель.");
   }
 //+------------------------------------------------------------------+
-void AdvLabel(const int line, const string text, const color col)
+void AdvLabel(const int line, const string text, const color col, const string tip = "")
   {
    string nm = PFX + "ADV_L" + IntegerToString(line);
    ObjectCreate(0, nm, OBJ_LABEL, 0, 0, 0);
@@ -1738,6 +1908,7 @@ void AdvLabel(const int line, const string text, const color col)
    ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
    ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 9);
    ObjectSetString(0, nm, OBJPROP_FONT, "Arial");
+   if(tip != "") ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
    ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
   }
@@ -1747,6 +1918,7 @@ void AdvLabel(const int line, const string text, const color col)
 void CheckAlerts(const int need, const double &h[], const double &l[], const double &c[])
   {
    if(!InpAlerts) return;
+   if(g_newsLevel == 2) return;
    datetime barTime = (datetime)SeriesInfoInteger(_Symbol, _Period, SERIES_LASTBAR_DATE);
 
    if(g_breakAlert != "" && barTime != g_breakAlertBar)
@@ -1771,9 +1943,9 @@ void CheckAlerts(const int need, const double &h[], const double &l[], const dou
       double prob;
       if(g_levels[i].breakProb >= 0.5) { act = "пробой"; prob = g_levels[i].breakProb; }
       else                             { act = "отбой";  prob = g_levels[i].strength; }
-      Alert(StringFormat("%s: цена у уровня %s (x%d). Вероятность %s %.0f%%",
+      Alert(StringFormat("%s: цена у уровня %s. Вероятность %s %.0f%%",
                          _Symbol, DoubleToString(g_levels[i].price, _Digits),
-                         g_levels[i].touches, act, prob * 100.0));
+                         act, prob * 100.0));
       g_approachAlertBar = barTime;
       break;
      }
