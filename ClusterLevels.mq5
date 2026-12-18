@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "3.00"
+#property version   "3.10"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -44,6 +44,14 @@ input color  InpColorBuyArrow  = clrLime;      // Стрелка покупки
 input color  InpColorSellArrow = clrRed;       // Стрелка продажи
 input bool   InpShowZones      = true;    // Зоны спроса/предложения
 input double InpZoneATR        = 0.25;    // Полутолщина зоны, доли ATR
+input group "=== Структура рынка (SMC) ==="
+input bool   InpShowBOS        = true;    // BOS / CHoCH разметка структуры
+input bool   InpShowSweeps     = true;    // Снятия ликвидности (свипы)
+input int    InpStructLookback = 200;     // Глубина разметки структуры, баров
+input int    InpMaxStruct      = 8;       // Максимум меток BOS/CHoCH
+input group "=== Старшие таймфреймы ==="
+input bool   InpShowHTF        = true;    // Бейджи тренда старших ТФ (слева сверху)
+input bool   InpFilterHTF      = true;    // Не брать сигналы против старшего ТФ
 input group "=== Кластерный анализ ==="
 input bool   InpUseRealTicks   = true;    // Реальные тики (точная дельта)
 input int    InpClusterBars    = 60;      // Баров в профиле
@@ -57,8 +65,6 @@ input color  InpColorBroken    = clrDarkGray;      // Пробитые уров�
 input color  InpColorText      = clrWhite;         // Текст панели
 input color  InpColorBull      = clrLimeGreen;     // Бычий акцент
 input color  InpColorBear      = clrOrangeRed;     // Медвежий акцент
-input int    InpFontSize       = 9;       // Размер шрифта панели
-input int    InpPanelXOffset   = 10;      // Отступ панели от правого края, px
 input int    InpLabelFontSize  = 8;       // Размер подписей уровней
 input group "=== Алерты ==="
 input bool   InpAlerts         = false;   // Включить алерты
@@ -110,10 +116,31 @@ struct SCluster
    bool              fromTicks;
   };
 
+struct SStruct
+  {
+   datetime          t0;
+   double            p0;
+   datetime          t1;
+   double            p1;
+   int               dir;         // 1 - бычий пробой, -1 - медвежий
+   bool              choch;
+  };
+
+struct SSweep
+  {
+   datetime          time;
+   double            price;
+   int               dir;         // -1 - сняли хаи (медвежий свип), 1 - сняли лои
+  };
+
 SLevel   g_levels[];
 int      g_levelCount = 0;
 SSignal  g_signals[];
 int      g_signalCount = 0;
+SStruct  g_structEvents[];
+int      g_structCount = 0;
+SSweep   g_sweeps[];
+int      g_sweepCount = 0;
 SCluster g_cluster;
 double   g_atr = 0.0;
 datetime g_lastBarTime = 0;
@@ -124,6 +151,11 @@ datetime g_breakAlertBar = 0;
 datetime g_signalAlertBar = 0;
 datetime g_approachAlertBar = 0;
 
+ENUM_TIMEFRAMES g_htfTf[4] = {PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1};
+int      g_htfHandle[4];
+bool     g_htfUse[4];
+int      g_htfTrend[4];
+
 double   g_pPrice[MAX_STORED];
 int      g_pOrigType[MAX_STORED];
 int      g_pCount = 0;
@@ -132,12 +164,32 @@ int      g_pCount = 0;
 int OnInit()
   {
    IndicatorSetString(INDICATOR_SHORTNAME, "ClusterLevels Pro");
+
+   ChartSetInteger(0, CHART_MODE, CHART_CANDLES);
+   ChartSetInteger(0, CHART_SHOW_GRID, false);
+   ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, true);
+   ChartSetInteger(0, CHART_SHIFT, true);
+   ChartSetInteger(0, CHART_SHOW_OBJECT_DESCR, false);
+
+   for(int i = 0; i < 4; i++)
+     {
+      g_htfHandle[i] = INVALID_HANDLE;
+      g_htfUse[i] = false;
+      g_htfTrend[i] = 0;
+      if(PeriodSeconds(g_htfTf[i]) > PeriodSeconds(_Period))
+        {
+         g_htfHandle[i] = iMA(_Symbol, g_htfTf[i], 50, 0, MODE_EMA, PRICE_CLOSE);
+         g_htfUse[i] = (g_htfHandle[i] != INVALID_HANDLE);
+        }
+     }
    return(INIT_SUCCEEDED);
   }
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
   {
    ObjectsDeleteAll(0, PFX);
+   for(int i = 0; i < 4; i++)
+      if(g_htfHandle[i] != INVALID_HANDLE) IndicatorRelease(g_htfHandle[i]);
    ChartRedraw();
   }
 //+------------------------------------------------------------------+
@@ -205,6 +257,10 @@ void UpdateAll(const int rates_total,
    ArrayResize(g_levels, 0);
    g_signalCount = 0;
    ArrayResize(g_signals, 0);
+   g_structCount = 0;
+   ArrayResize(g_structEvents, 0);
+   g_sweepCount = 0;
+   ArrayResize(g_sweeps, 0);
 
    BuildCluster(need, h, l, c, t, tv);
    BuildHorizontalLevels(need, h, l, t);
@@ -212,10 +268,12 @@ void UpdateAll(const int rates_total,
    if(InpShowRound)  BuildRoundLevels(need, h, l);
    AssessLevels(need, h, l, c, t);
    if(InpShowZones)  DrawZones(need, t);
+   if(InpShowBOS || InpShowSweeps) FindStructure(need, h, l, c, t);
    if(InpShowSignals) FindSignals(need, o, h, l, c, t);
    DrawLevels(need, t);
+   if(InpShowBOS || InpShowSweeps) DrawStructure(t, h, l);
    if(InpShowSignals) DrawSignals(t);
-   DrawPanel(c[0]);
+   if(InpShowHTF) DrawHTF();
    CheckAlerts(need, h, l, c);
    ChartRedraw();
   }
@@ -685,7 +743,16 @@ void FindSignals(const int need,
    double tol = g_atr * InpLevelTolATR;
    int lastSigBar[];
    ArrayResize(lastSigBar, g_levelCount);
-   for(int i = 0; i < g_levelCount; i++) lastSigBar[i] = 99999;
+   for(int i = 0; i < g_levelCount; i++) lastSigBar[i] = -100000;
+
+   int htfFilter = 0;
+   if(InpFilterHTF)
+     {
+      for(int i = 0; i < 4; i++)
+        {
+         if(g_htfUse[i]) { htfFilter = g_htfTrend[i]; break; }
+        }
+     }
 
    int scanFrom = MathMin(InpSignalLookback, need - InpPivotPeriod - 2);
 
@@ -703,14 +770,15 @@ void FindSignals(const int need,
          double dBar = g_cluster.barDelta[bDelta];
          bool hasDelta = (b <= g_cluster.bars);
 
-         if(b - lastSigBar[i] < 5) continue;
+         if(lastSigBar[i] > -50000 && b - lastSigBar[i] < 5) continue;
 
          if(lv.type == 1 && !lv.broken)
            {
             bool touched = (l[b] <= L + tol * 0.8) && (c[b] > L);
             bool bullish = (c[b] > o[b]) && ((MathMin(o[b], c[b]) - l[b]) >= 0.45 * (h[b] - l[b]));
             bool absorb = !hasDelta || (dBar > 0);
-            if(touched && bullish && absorb && lv.strength >= InpSignalStrMin)
+            bool htfOk = (htfFilter >= 0);
+            if(touched && bullish && absorb && htfOk && lv.strength >= InpSignalStrMin)
               {
                AddSignal(t[b], l[b], 1,
                          StringFormat("Отбой от S %s (x%d, сила %.0f%%) + абсорбция покупками",
@@ -726,7 +794,8 @@ void FindSignals(const int need,
             bool touched = (h[b] >= L - tol * 0.8) && (c[b] < L);
             bool bearish = (c[b] < o[b]) && ((h[b] - MathMax(o[b], c[b])) >= 0.45 * (h[b] - l[b]));
             bool absorb = !hasDelta || (dBar < 0);
-            if(touched && bearish && absorb && lv.strength >= InpSignalStrMin)
+            bool htfOk = (htfFilter <= 0);
+            if(touched && bearish && absorb && htfOk && lv.strength >= InpSignalStrMin)
               {
                AddSignal(t[b], h[b], -1,
                          StringFormat("Отбой от R %s (x%d, сила %.0f%%) + абсорбция продажами",
@@ -962,69 +1031,178 @@ string LevelText(const SLevel &lv, const double curPrice)
    return(res);
   }
 //+------------------------------------------------------------------+
-//| Панель: премиальный текстовый блок                               |
+//| Старшие таймфреймы: тренд по EMA50, аккуратные бейджи слева      |
 //+------------------------------------------------------------------+
-void DrawPanel(const double price)
+void DrawHTF()
   {
-   ObjectsDeleteAll(0, PFX + "PANEL_");
-
-   string mode = g_cluster.fromTicks ? "тики" : "оценка по барам";
-   PanelLabel(0, "════ CLUSTER LEVELS PRO ════", InpColorText);
-   PanelLabel(1, StringFormat("%s · %d баров · ATR %s",
-                             mode, g_cluster.bars, DoubleToString(g_atr, _Digits)),
-              clrSilver);
-   PanelLabel(2, StringFormat("POC %s  VA %s–%s",
-                             DoubleToString(g_cluster.poc, _Digits),
-                             DoubleToString(g_cluster.val, _Digits),
-                             DoubleToString(g_cluster.vah, _Digits)),
-              InpColorText);
-
-   string dDir = (g_cluster.delta >= 0) ? "покупки давят" : "продажи давят";
-   color dCol = (g_cluster.delta >= 0) ? InpColorBull : InpColorBear;
-   PanelLabel(3, StringFormat("Дельта: %+.0f (%s)", g_cluster.delta, dDir), dCol);
-   color lbCol = (g_cluster.lastDelta >= 0) ? InpColorBull : InpColorBear;
-   PanelLabel(4, StringFormat("Дельта бара: %+.0f", g_cluster.lastDelta), lbCol);
-
-   double pUp = g_cluster.probUp * 100.0;
-   color pCol = (g_cluster.probUp >= 0.5) ? InpColorBull : InpColorBear;
-   PanelLabel(5, StringFormat("Прогноз:  ↑%.0f%%  ↓%.0f%%", pUp, 100.0 - pUp), pCol);
-
-   int line = 6;
-   for(int i = 0; i < g_levelCount && line < 10; i++)
+   for(int i = 0; i < 4; i++)
      {
-      SLevel lv = g_levels[i];
-      color lc;
-      if(lv.broken)        lc = InpColorBroken;
-      else if(lv.isSlant)  lc = InpColorSlant;
-      else if(lv.isRound)  lc = InpColorRound;
-      else                 lc = (lv.type == 1) ? InpColorSupport : InpColorResist;
-      PanelLabel(line, LevelText(lv, lv.price), lc);
-      line++;
+      if(!g_htfUse[i] || g_htfHandle[i] == INVALID_HANDLE) continue;
+      double ema[];
+      ArraySetAsSeries(ema, true);
+      if(CopyBuffer(g_htfHandle[i], 0, 1, 1, ema) < 1) continue;
+      double htfClose = iClose(_Symbol, g_htfTf[i], 1);
+      if(htfClose <= 0) continue;
+      g_htfTrend[i] = (htfClose > ema[0]) ? 1 : -1;
      }
 
-   if(g_signalCount > 0)
+   ObjectsDeleteAll(0, PFX + "HTF_");
+   int line = 0;
+   string names[4];
+   names[0] = "M15"; names[1] = "H1"; names[2] = "H4"; names[3] = "D1";
+   for(int i = 0; i < 4; i++)
      {
-      SSignal sg = g_signals[g_signalCount - 1];
-      string side = (sg.dir == 1) ? "▲ BUY" : "▼ SELL";
-      color sc = (sg.dir == 1) ? InpColorBull : InpColorBear;
-      PanelLabel(10, StringFormat("Сигнал: %s @ %s", side, DoubleToString(sg.price, _Digits)), sc);
+      if(!g_htfUse[i] || g_htfTrend[i] == 0) continue;
+      string nm = PFX + "HTF_" + IntegerToString(i);
+      string arrow = (g_htfTrend[i] == 1) ? "▲" : "▼";
+      color col = (g_htfTrend[i] == 1) ? InpColorBull : InpColorBear;
+      ObjectCreate(0, nm, OBJ_LABEL, 0, 0, 0);
+      ObjectSetInteger(0, nm, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_LEFT_UPPER);
+      ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, 10);
+      ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 20 + line * 18);
+      ObjectSetString(0, nm, OBJPROP_TEXT, names[i] + " " + arrow);
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
+      ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 10);
+      ObjectSetString(0, nm, OBJPROP_FONT, "Arial Black");
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      line++;
      }
   }
 //+------------------------------------------------------------------+
-void PanelLabel(const int line, const string text, const color col)
+//| Структура рынка: BOS, CHoCH, свипы ликвидности                   |
+//+------------------------------------------------------------------+
+void FindStructure(const int need, const double &h[], const double &l[],
+                   const double &c[], const datetime &t[])
   {
-   string nm = PFX + "PANEL_L" + IntegerToString(line);
-   ObjectCreate(0, nm, OBJ_LABEL, 0, 0, 0);
-   ObjectSetInteger(0, nm, OBJPROP_CORNER, CORNER_RIGHT_UPPER);
-   ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_RIGHT_UPPER);
-   ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, InpPanelXOffset);
-   ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 16 + line * (InpFontSize + 5));
-   ObjectSetString(0, nm, OBJPROP_TEXT, text);
-   ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
-   ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, InpFontSize);
-   ObjectSetString(0, nm, OBJPROP_FONT, "Consolas");
-   ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
-   ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+   int p = InpPivotPeriod;
+   int ph[], pl[];
+   FindPivots(need, h, l, ph, pl);
+   int look = MathMin(InpStructLookback, need - p - 2);
+
+   int ptrH = ArraySize(ph) - 1;
+   int ptrL = ArraySize(pl) - 1;
+   int shIdx = -1, slIdx = -1;
+   bool shSwept = false, slSwept = false;
+   int dir = 0;
+
+   for(int b = look; b >= 1; b--)
+     {
+      while(ptrH >= 0 && ph[ptrH] - p >= b) { shIdx = ph[ptrH]; shSwept = false; ptrH--; }
+      while(ptrL >= 0 && pl[ptrL] - p >= b) { slIdx = pl[ptrL]; slSwept = false; ptrL--; }
+
+      if(shIdx >= 0 && shIdx - p >= b)
+        {
+         if(c[b] > h[shIdx])
+           {
+            AddStruct(t[shIdx], h[shIdx], t[b], c[b], 1, (dir == -1));
+            dir = 1;
+            shIdx = -1;
+           }
+         else if(InpShowSweeps && !shSwept && h[b] > h[shIdx] + g_atr * 0.05 && c[b] < h[shIdx])
+           {
+            AddSweep(t[b], h[b], -1);
+            shSwept = true;
+           }
+        }
+
+      if(slIdx >= 0 && slIdx - p >= b)
+        {
+         if(c[b] < l[slIdx])
+           {
+            AddStruct(t[slIdx], l[slIdx], t[b], c[b], -1, (dir == 1));
+            dir = -1;
+            slIdx = -1;
+           }
+         else if(InpShowSweeps && !slSwept && l[b] < l[slIdx] - g_atr * 0.05 && c[b] > l[slIdx])
+           {
+            AddSweep(t[b], l[b], 1);
+            slSwept = true;
+           }
+        }
+     }
+  }
+//+------------------------------------------------------------------+
+void AddStruct(const datetime t0, const double p0, const datetime t1,
+               const double p1, const int dir, const bool choch)
+  {
+   if(g_structCount > 0)
+     {
+      SStruct prev = g_structEvents[g_structCount - 1];
+      if((long)t1 - (long)prev.t1 < 3 * PeriodSeconds() && prev.dir == dir) return;
+     }
+   if(g_structCount >= MAX_STORED) return;
+   ArrayResize(g_structEvents, g_structCount + 1);
+   g_structEvents[g_structCount].t0 = t0;
+   g_structEvents[g_structCount].p0 = p0;
+   g_structEvents[g_structCount].t1 = t1;
+   g_structEvents[g_structCount].p1 = p1;
+   g_structEvents[g_structCount].dir = dir;
+   g_structEvents[g_structCount].choch = choch;
+   g_structCount++;
+  }
+//+------------------------------------------------------------------+
+void AddSweep(const datetime time, const double price, const int dir)
+  {
+   if(g_sweepCount >= MAX_STORED) return;
+   ArrayResize(g_sweeps, g_sweepCount + 1);
+   g_sweeps[g_sweepCount].time = time;
+   g_sweeps[g_sweepCount].price = price;
+   g_sweeps[g_sweepCount].dir = dir;
+   g_sweepCount++;
+  }
+//+------------------------------------------------------------------+
+//| Отрисовка структуры: аккуратные сегменты и подписи               |
+//+------------------------------------------------------------------+
+void DrawStructure(const datetime &t[], const double &h[], const double &l[])
+  {
+   ObjectsDeleteAll(0, PFX + "STR_");
+   ObjectsDeleteAll(0, PFX + "SWP_");
+   double atr = g_atr;
+
+   int startEv = MathMax(0, g_structCount - InpMaxStruct);
+   for(int i = startEv; i < g_structCount; i++)
+     {
+      SStruct ev = g_structEvents[i];
+      color col = (ev.dir == 1) ? InpColorBull : InpColorBear;
+      if(ev.choch) col = clrGold;
+
+      string nm = PFX + "STR_" + IntegerToString(i);
+      ObjectCreate(0, nm, OBJ_TREND, 0, ev.t0, ev.p0, ev.t1, ev.p0);
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
+      ObjectSetInteger(0, nm, OBJPROP_STYLE, ev.choch ? STYLE_DASH : STYLE_SOLID);
+      ObjectSetInteger(0, nm, OBJPROP_WIDTH, 1);
+      ObjectSetInteger(0, nm, OBJPROP_RAY_RIGHT, false);
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, nm, OBJPROP_BACK, true);
+
+      string tn = PFX + "STRT_" + IntegerToString(i);
+      double y = (ev.dir == 1) ? ev.p0 + atr * 0.3 : ev.p0 - atr * 0.3;
+      ObjectCreate(0, tn, OBJ_TEXT, 0, ev.t1, y);
+      ObjectSetString(0, tn, OBJPROP_TEXT, ev.choch ? "CHoCH" : "BOS");
+      ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
+      ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 7);
+      ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (ev.dir == 1) ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+      ObjectSetInteger(0, tn, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, tn, OBJPROP_HIDDEN, true);
+     }
+
+   int startSw = MathMax(0, g_sweepCount - InpMaxStruct);
+   for(int i = startSw; i < g_sweepCount; i++)
+     {
+      SSweep sw = g_sweeps[i];
+      string tn = PFX + "SWP_" + IntegerToString(i);
+      double y = (sw.dir == -1) ? sw.price + atr * 0.25 : sw.price - atr * 0.25;
+      ObjectCreate(0, tn, OBJ_TEXT, 0, sw.time, y);
+      ObjectSetString(0, tn, OBJPROP_TEXT, "SWEEP");
+      ObjectSetInteger(0, tn, OBJPROP_COLOR, clrDarkOrchid);
+      ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 6);
+      ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (sw.dir == -1) ? ANCHOR_LOWER : ANCHOR_UPPER);
+      ObjectSetInteger(0, tn, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, tn, OBJPROP_HIDDEN, true);
+     }
   }
 //+------------------------------------------------------------------+
 //| Алерты: подход, пробой, новый сигнал                             |
