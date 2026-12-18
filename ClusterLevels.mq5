@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "4.00"
+#property version   "5.00"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -57,15 +57,19 @@ input bool   InpUseRealTicks   = true;    // Реальные тики (точн
 input int    InpClusterBars    = 60;      // Баров в профиле
 input int    InpClusterRows    = 24;      // Строк профиля по цене
 input group "=== Отображение ==="
-input color  InpColorSupport   = clrDodgerBlue;    // Поддержка
-input color  InpColorResist    = clrTomato;        // Сопротивление
-input color  InpColorSlant     = clrOrange;        // Косые уровни
-input color  InpColorRound     = clrSlateGray;     // Круглые уровни
-input color  InpColorBroken    = clrDarkGray;      // Пробитые уровни
-input color  InpColorText      = clrWhite;         // Текст панели
-input color  InpColorBull      = clrLimeGreen;     // Бычий акцент
-input color  InpColorBear      = clrOrangeRed;     // Медвежий акцент
-input int    InpLabelFontSize  = 8;       // Размер подписей уровней
+input color  InpColorSupport   = C'64,130,220';    // Поддержка
+input color  InpColorResist    = C'235,105,105';   // Сопротивление
+input color  InpColorSlant     = C'225,165,95';    // Косые уровни
+input color  InpColorRound     = C'100,120,150';   // Круглые уровни
+input color  InpColorBroken    = C'95,105,120';    // Пробитые уровни
+input color  InpColorText      = C'190,205,230';   // Основной текст
+input color  InpColorBull      = C'0,210,125';     // Бычий акцент
+input color  InpColorBear      = C'245,95,95';     // Медвежий акцент
+input int    InpLabelFontSize  = 7;       // Размер подписей уровней
+input bool   InpGradientBG     = true;    // Градиентный фон (премиум)
+input group "=== Доп. анализ ==="
+input bool   InpShowImbalance  = true;    // Дисбалансы (FVG)
+input bool   InpShowDiverg     = true;    // Дивергенции дельты
 input group "=== Алерты ==="
 input bool   InpAlerts         = false;   // Включить алерты
 input double InpAlertDistATR   = 0.25;    // Дистанция подхода, доли ATR
@@ -139,6 +143,15 @@ struct SSweep
    int               dir;         // -1 - сняли хаи (медвежий свип), 1 - сняли лои
   };
 
+struct SFVG
+  {
+   datetime          t1;
+   datetime          t2;
+   double            p1;
+   double            p2;
+   int               dir;         // 1 - бычий дисбаланс, -1 - медвежий
+  };
+
 SLevel   g_levels[];
 int      g_levelCount = 0;
 SSignal  g_signals[];
@@ -165,6 +178,10 @@ SSignal  g_scalps[];
 int      g_scalpCount = 0;
 SSignal  g_hidden[];
 int      g_hiddenCount = 0;
+SFVG     g_fvg[];
+int      g_fvgCount = 0;
+SSignal  g_divs[];
+int      g_divCount = 0;
 
 double   g_pPrice[MAX_STORED];
 int      g_pOrigType[MAX_STORED];
@@ -179,7 +196,25 @@ int OnInit()
    ChartSetInteger(0, CHART_SHOW_GRID, false);
    ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, true);
    ChartSetInteger(0, CHART_SHIFT, true);
+   ChartSetInteger(0, CHART_AUTOSHIFT, true);
    ChartSetInteger(0, CHART_SHOW_OBJECT_DESCR, false);
+   ChartSetInteger(0, CHART_SHOW_VOLUMES, CHART_VOLUME_HIDE);
+   ChartSetInteger(0, CHART_SCALE, 3);
+
+   ChartSetInteger(0, CHART_COLOR_BACKGROUND, C'7,11,20');
+   ChartSetInteger(0, CHART_COLOR_FOREGROUND, C'150,165,190');
+   ChartSetInteger(0, CHART_COLOR_GRID, C'25,35,55');
+   ChartSetInteger(0, CHART_COLOR_CHART_UP, C'0,200,120');
+   ChartSetInteger(0, CHART_COLOR_CHART_DOWN, C'235,80,80');
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BULL, C'0,200,120');
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BEAR, C'235,80,80');
+   ChartSetInteger(0, CHART_COLOR_CHART_LINE, C'120,140,170');
+   ChartSetInteger(0, CHART_COLOR_BID, C'90,110,150');
+   ChartSetInteger(0, CHART_COLOR_ASK, C'150,95,95');
+   ChartSetInteger(0, CHART_COLOR_STOP_LEVEL, C'110,120,140');
+   ChartSetInteger(0, CHART_COLOR_VOLUME_HIST, C'35,48,70');
+
+   if(InpGradientBG) UpdateBackground();
 
    for(int i = 0; i < 4; i++)
      {
@@ -201,6 +236,56 @@ void OnDeinit(const int reason)
    for(int i = 0; i < 4; i++)
       if(g_htfHandle[i] != INVALID_HANDLE) IndicatorRelease(g_htfHandle[i]);
    ChartRedraw();
+  }
+//+------------------------------------------------------------------+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+  {
+   if(id == CHARTEVENT_CHART_CHANGE && InpGradientBG) UpdateBackground();
+  }
+//+------------------------------------------------------------------+
+//| Градиентный фон: ресурс-битмап на весь график, за барами         |
+//+------------------------------------------------------------------+
+void UpdateBackground()
+  {
+   int w = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
+   int hpx = (int)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS);
+   if(w <= 0 || hpx <= 0) return;
+
+   static int lastW = 0;
+   static int lastH = 0;
+   if(w == lastW && hpx == lastH) return;
+   lastW = w;
+   lastH = hpx;
+
+   uint pixels[];
+   if(ArrayResize(pixels, w * hpx) != w * hpx) return;
+
+   int rT = 16, gT = 25, bT = 46;
+   int rB = 7,  gB = 11, bB = 20;
+   for(int y = 0; y < hpx; y++)
+     {
+      double k = (double)y / (double)hpx;
+      double kk = 1.0 - (1.0 - k) * (1.0 - k);
+      int r = (int)(rT + (rB - rT) * kk);
+      int g = (int)(gT + (gB - gT) * kk);
+      int b = (int)(bT + (bB - bT) * kk);
+      uint row = (uint)((b << 16) | (g << 8) | r);
+      for(int x = 0; x < w; x++)
+         pixels[y * w + x] = row;
+     }
+
+   if(!ResourceCreate(PFX + "BG", pixels, w, hpx, COLOR_FORMAT_XRGB)) return;
+
+   string nm = PFX + "BGBMP";
+   ObjectCreate(0, nm, OBJ_BITMAP_LABEL, 0, 0, 0);
+   ObjectSetString(0, nm, OBJPROP_BMPFILE, 0, "::" + PFX + "BG");
+   ObjectSetString(0, nm, OBJPROP_BMPFILE, 1, "::" + PFX + "BG");
+   ObjectSetInteger(0, nm, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, 0);
+   ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 0);
+   ObjectSetInteger(0, nm, OBJPROP_BACK, true);
+   ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
   }
 //+------------------------------------------------------------------+
 int OnCalculate(const int rates_total,
@@ -275,6 +360,12 @@ void UpdateAll(const int rates_total,
    ArrayResize(g_scalps, 0);
    g_hiddenCount = 0;
    ArrayResize(g_hidden, 0);
+   g_fvgCount = 0;
+   ArrayResize(g_fvg, 0);
+   g_divCount = 0;
+   ArrayResize(g_divs, 0);
+
+   if(InpGradientBG) UpdateBackground();
 
    BuildCluster(need, h, l, c, t, tv);
    BuildHorizontalLevels(need, h, l, t);
@@ -286,9 +377,13 @@ void UpdateAll(const int rates_total,
    if(InpShowSignals) FindSignals(need, o, h, l, c, t);
    FindHidden(need, h, l, c, t);
    FindScalps(need, o, h, l, c, t);
+   if(InpShowImbalance) FindImbalance(need, h, l, t);
+   if(InpShowDiverg) FindDivergence(need, h, l, t);
    DrawLevels(need, t);
    if(InpShowBOS || InpShowSweeps) DrawStructure(t, h, l);
    if(InpShowSignals) DrawSignals(t);
+   if(InpShowImbalance) DrawImbalance(t);
+   if(InpShowDiverg) DrawDivergence(t);
    DrawHidden(t);
    DrawScalps(t);
    DrawAccum(c[0], t);
@@ -884,7 +979,7 @@ void DrawZones(const int need, const datetime &t[])
    int ps = PeriodSeconds();
    double half = g_atr * InpZoneATR;
 
-   for(int i = 0; i < g_levelCount; i++)
+   for(int i = 0; i < g_levelCount && i < 6; i++)
      {
       SLevel lv = g_levels[i];
       if(lv.isSlant) continue;
@@ -907,9 +1002,9 @@ void DrawZones(const int need, const datetime &t[])
 color Darken(const color c)
   {
    int cc = (int)c;
-   int r = (cc & 0xFF) / 4;
-   int g = ((cc >> 8) & 0xFF) / 4;
-   int b = ((cc >> 16) & 0xFF) / 4;
+   int r = (cc & 0xFF) / 6;
+   int g = ((cc >> 8) & 0xFF) / 6;
+   int b = ((cc >> 16) & 0xFF) / 6;
    return((color)((b << 16) | (g << 8) | r));
   }
 //+------------------------------------------------------------------+
@@ -951,6 +1046,7 @@ void DrawLevels(const int need, const datetime &t[])
          else if(lv.breakProb > 0.40){ st = STYLE_SOLID; wd = 1; }
          else                        { st = STYLE_SOLID; wd = 2; }
         }
+      if(lv.isSlant) wd = 1;
 
       double curPrice = lv.price;
       if(lv.isSlant)
@@ -1294,6 +1390,10 @@ void FindScalps(const int need, const double &o[], const double &h[], const doub
   {
    int scan = MathMin(40, g_cluster.bars);
    int lastB = 100000;
+   int htfFilter = 0;
+   if(InpFilterHTF)
+      for(int i = 0; i < 4; i++)
+         if(g_htfUse[i]) { htfFilter = g_htfTrend[i]; break; }
 
    for(int b = scan; b >= 1; b--)
      {
@@ -1301,7 +1401,7 @@ void FindScalps(const int need, const double &o[], const double &h[], const doub
       double dBar = g_cluster.barDelta[b];
 
       if(h[b] >= g_cluster.vah - g_atr * 0.15 && c[b] < g_cluster.vah &&
-         c[b] < o[b] && dBar < 0)
+         c[b] < o[b] && dBar < 0 && htfFilter <= 0)
         {
          AddScalp(t[b], h[b], -1,
                   "Скальп: отбой от верхней границы зоны стоимости, продажи давят",
@@ -1310,7 +1410,7 @@ void FindScalps(const int need, const double &o[], const double &h[], const doub
          continue;
         }
       if(l[b] <= g_cluster.val + g_atr * 0.15 && c[b] > g_cluster.val &&
-         c[b] > o[b] && dBar > 0)
+         c[b] > o[b] && dBar > 0 && htfFilter >= 0)
         {
          AddScalp(t[b], l[b], 1,
                   "Скальп: отбой от нижней границы зоны стоимости, покупки давят",
@@ -1406,6 +1506,139 @@ void DrawAccum(const double price, const datetime &t[])
      }
   }
 //+------------------------------------------------------------------+
+//| Дисбалансы (FVG): зоны неэффективности, куда цена возвращается   |
+//+------------------------------------------------------------------+
+void FindImbalance(const int need, const double &h[], const double &l[], const datetime &t[])
+  {
+   int scan = MathMin(80, need - 3);
+   for(int b = scan; b >= 2; b--)
+     {
+      if(g_fvgCount >= 8) break;
+
+      bool bullGap = (l[b - 1] > h[b + 1]);
+      bool bearGap = (h[b - 1] < l[b + 1]);
+      if(!bullGap && !bearGap) continue;
+
+      double p1, p2;
+      int dir;
+      if(bullGap) { p1 = h[b + 1]; p2 = l[b - 1]; dir = 1; }
+      else        { p1 = l[b + 1]; p2 = h[b - 1]; dir = -1; }
+
+      bool filled = false;
+      for(int k = b - 2; k >= 0; k--)
+        {
+         if(dir == 1 && l[k] <= p1) { filled = true; break; }
+         if(dir == -1 && h[k] >= p1) { filled = true; break; }
+        }
+      if(filled) continue;
+
+      ArrayResize(g_fvg, g_fvgCount + 1);
+      g_fvg[g_fvgCount].t1 = t[b + 1];
+      g_fvg[g_fvgCount].t2 = t[b - 1];
+      g_fvg[g_fvgCount].p1 = p1;
+      g_fvg[g_fvgCount].p2 = p2;
+      g_fvg[g_fvgCount].dir = dir;
+      g_fvgCount++;
+     }
+  }
+//+------------------------------------------------------------------+
+void DrawImbalance(const datetime &t[])
+  {
+   ObjectsDeleteAll(0, PFX + "FVG_");
+   int maxDraw = MathMax(0, g_fvgCount - 6);
+   for(int i = 0; i < g_fvgCount; i++)
+     {
+      if(i < maxDraw) continue;
+      SFVG f = g_fvg[i];
+      string nm = PFX + "FVG_" + IntegerToString(i);
+      ObjectCreate(0, nm, OBJ_RECTANGLE, 0, f.t1, f.p1, f.t2, f.p2);
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, C'110,130,170');
+      ObjectSetInteger(0, nm, OBJPROP_STYLE, STYLE_DOT);
+      ObjectSetInteger(0, nm, OBJPROP_FILL, false);
+      ObjectSetInteger(0, nm, OBJPROP_BACK, true);
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP, "Дисбаланс (FVG): зона неэффективности — цена часто возвращается и отбивается");
+
+      double mid = (f.p1 + f.p2) * 0.5;
+      string tn = PFX + "FVGT_" + IntegerToString(i);
+      ObjectCreate(0, tn, OBJ_TEXT, 0, f.t1, mid);
+      ObjectSetString(0, tn, OBJPROP_TEXT, "ДИСБАЛАНС");
+      ObjectSetInteger(0, tn, OBJPROP_COLOR, C'140,160,195');
+      ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 6);
+      ObjectSetInteger(0, tn, OBJPROP_ANCHOR, ANCHOR_RIGHT);
+      ObjectSetInteger(0, tn, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, tn, OBJPROP_HIDDEN, true);
+     }
+  }
+//+------------------------------------------------------------------+
+//| Дивергенции дельты: цена обновляет экстремум, поток иссякает     |
+//+------------------------------------------------------------------+
+void FindDivergence(const int need, const double &h[], const double &l[], const datetime &t[])
+  {
+   int scan = MathMin(60, g_cluster.bars);
+   if(scan < 25) return;
+   int lastB = 100000;
+
+   for(int b = scan; b >= 5; b--)
+     {
+      if(lastB != 100000 && b - lastB < 8) continue;
+      if(b + 20 >= need) continue;
+
+      double hh20 = h[ArrayMaximum(h, b + 1, 20)];
+      double ll20 = l[ArrayMinimum(l, b + 1, 20)];
+      double dSum = 0;
+      for(int k = b - 4; k <= b; k++)
+         dSum += g_cluster.barDelta[MathMin(k, g_cluster.bars)];
+
+      bool newHigh = (h[b] >= hh20);
+      bool newLow = (l[b] <= ll20);
+
+      if(newHigh && dSum < -0.15 * g_cluster.avgBarVol * 5)
+        {
+         AddDiv(t[b], h[b], -1);
+         lastB = b;
+        }
+      else if(newLow && dSum > 0.15 * g_cluster.avgBarVol * 5)
+        {
+         AddDiv(t[b], l[b], 1);
+         lastB = b;
+        }
+     }
+  }
+//+------------------------------------------------------------------+
+void AddDiv(const datetime time, const double price, const int dir)
+  {
+   if(g_divCount >= 6) return;
+   ArrayResize(g_divs, g_divCount + 1);
+   g_divs[g_divCount].time = time;
+   g_divs[g_divCount].price = price;
+   g_divs[g_divCount].dir = dir;
+   g_divCount++;
+  }
+//+------------------------------------------------------------------+
+void DrawDivergence(const datetime &t[])
+  {
+   ObjectsDeleteAll(0, PFX + "DIV_");
+   for(int i = 0; i < g_divCount; i++)
+     {
+      SSignal dv = g_divs[i];
+      string nm = PFX + "DIV_" + IntegerToString(i);
+      double y = (dv.dir == 1) ? dv.price - g_atr * 0.55 : dv.price + g_atr * 0.55;
+      ObjectCreate(0, nm, OBJ_TEXT, 0, dv.time, y);
+      ObjectSetString(0, nm, OBJPROP_TEXT, "ДИВЕРГЕНЦИЯ");
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, clrGold);
+      ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 7);
+      ObjectSetInteger(0, nm, OBJPROP_ANCHOR, (dv.dir == 1) ? ANCHOR_UPPER : ANCHOR_LOWER);
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
+                      (dv.dir == 1)
+                      ? "Дивергенция: новый минимум цены при покупках в дельте — продавцы иссякают, вероятен разворот вверх"
+                      : "Дивергенция: новый максимум цены при продажах в дельте — покупатели иссякают, вероятен разворот вниз");
+     }
+  }
+//+------------------------------------------------------------------+
 //| Блок решений: режим, цель, выдержка, экспирация (снизу слева)    |
 //+------------------------------------------------------------------+
 void DrawAdvice(const double price)
@@ -1425,8 +1658,19 @@ void DrawAdvice(const double price)
    else                                        { regime = "БОРЬБА У РАВНОВЕСИЯ"; rc = clrSilver; }
 
    string dDir = (g_cluster.delta >= 0) ? "покупки" : "продажи";
-   AdvLabel(0, StringFormat("Режим: %s · Дельта %+.0f (%s давят)",
-                            regime, g_cluster.delta, dDir), rc);
+   string htfStr = "";
+   string tfNames[4];
+   tfNames[0] = "M15"; tfNames[1] = "H1"; tfNames[2] = "H4"; tfNames[3] = "D1";
+   for(int i = 0; i < 4; i++)
+     {
+      if(g_htfUse[i] && g_htfTrend[i] != 0)
+        {
+         htfStr = StringFormat(" · %s %s", tfNames[i], (g_htfTrend[i] == 1) ? "▲" : "▼");
+         break;
+        }
+     }
+   AdvLabel(0, StringFormat("Режим: %s · Дельта %+.0f (%s давят)%s",
+                            regime, g_cluster.delta, dDir, htfStr), rc);
 
    int tgt = -1;
    double tgtDist = DBL_MAX;
