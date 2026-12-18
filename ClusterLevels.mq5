@@ -196,7 +196,6 @@ int OnInit()
    ChartSetInteger(0, CHART_SHOW_GRID, false);
    ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, true);
    ChartSetInteger(0, CHART_SHIFT, true);
-   ChartSetInteger(0, CHART_AUTOSHIFT, true);
    ChartSetInteger(0, CHART_SHOW_OBJECT_DESCR, false);
    ChartSetInteger(0, CHART_SHOW_VOLUMES, CHART_VOLUME_HIDE);
    ChartSetInteger(0, CHART_SCALE, 3);
@@ -212,7 +211,6 @@ int OnInit()
    ChartSetInteger(0, CHART_COLOR_BID, C'90,110,150');
    ChartSetInteger(0, CHART_COLOR_ASK, C'150,95,95');
    ChartSetInteger(0, CHART_COLOR_STOP_LEVEL, C'110,120,140');
-   ChartSetInteger(0, CHART_COLOR_VOLUME_HIST, C'35,48,70');
 
    if(InpGradientBG) UpdateBackground();
 
@@ -274,7 +272,7 @@ void UpdateBackground()
          pixels[y * w + x] = row;
      }
 
-   if(!ResourceCreate(PFX + "BG", pixels, w, hpx, COLOR_FORMAT_XRGB)) return;
+   if(!ResourceCreate(PFX + "BG", pixels, w, hpx, 0, 0, w, (ENUM_COLOR_FORMAT)0)) return;
 
    string nm = PFX + "BGBMP";
    ObjectCreate(0, nm, OBJ_BITMAP_LABEL, 0, 0, 0);
