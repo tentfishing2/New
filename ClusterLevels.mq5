@@ -185,6 +185,8 @@ int      g_divCount = 0;
 string   g_newsText = "";
 datetime g_newsAt = 0;
 int      g_newsLevel = 0;
+datetime g_busy[];
+int      g_busyCount = 0;
 
 double   g_pPrice[MAX_STORED];
 int      g_pOrigType[MAX_STORED];
@@ -203,7 +205,7 @@ int OnInit()
    ChartSetInteger(0, CHART_SHOW_VOLUMES, CHART_VOLUME_HIDE);
    ChartSetInteger(0, CHART_SCALE, 3);
 
-   ChartSetInteger(0, CHART_COLOR_BACKGROUND, C'7,11,20');
+   ChartSetInteger(0, CHART_COLOR_BACKGROUND, C'4,7,13');
    ChartSetInteger(0, CHART_COLOR_FOREGROUND, C'150,165,190');
    ChartSetInteger(0, CHART_COLOR_GRID, C'25,35,55');
    ChartSetInteger(0, CHART_COLOR_CHART_UP, C'0,200,120');
@@ -261,8 +263,8 @@ void UpdateBackground()
    uint pixels[];
    if(ArrayResize(pixels, w * hpx) != w * hpx) return;
 
-   int rT = 12, gT = 24, bT = 46;
-   int rB = 5,  gB = 9,  bB = 16;
+   int rT = 13, gT = 23, bT = 42;
+   int rB = 4,  gB = 7,  bB = 13;
    for(int y = 0; y < hpx; y++)
      {
       double k = (double)y / (double)hpx;
@@ -1021,6 +1023,9 @@ void DrawLevels(const int need, const datetime &t[])
    datetime now = t[0];
    int ps = PeriodSeconds();
 
+   double labelPrice[];
+   ArrayResize(labelPrice, g_levelCount);
+
    for(int i = 0; i < g_levelCount; i++)
      {
       SLevel lv = g_levels[i];
@@ -1074,13 +1079,59 @@ void DrawLevels(const int need, const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_BACK, true);
 
-      string txt = LevelText(lv, curPrice);
       string tip = LevelTooltip(lv);
       ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
+      labelPrice[i] = curPrice;
+     }
+
+   double pmax = ChartGetDouble(0, CHART_PRICE_MAX, 0);
+   double pmin = ChartGetDouble(0, CHART_PRICE_MIN, 0);
+   double chartH = (double)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS, 0);
+   double pxPerUnit = (pmax > pmin) ? chartH / (pmax - pmin) : 0;
+   double minGap = (pxPerUnit > 0) ? 17.0 / pxPerUnit : g_atr * 0.6;
+
+   int ord[];
+   ArrayResize(ord, g_levelCount);
+   for(int i = 0; i < g_levelCount; i++) ord[i] = i;
+   for(int i = 0; i < g_levelCount - 1; i++)
+      for(int j = i + 1; j < g_levelCount; j++)
+         if(labelPrice[ord[j]] > labelPrice[ord[i]])
+           { int tmp = ord[i]; ord[i] = ord[j]; ord[j] = tmp; }
+
+   double prev = pmax - minGap * 0.4;
+   for(int k = 0; k < g_levelCount; k++)
+     {
+      int i = ord[k];
+      double y = MathMin(labelPrice[i], prev - minGap);
+      if(y < pmin + minGap * 0.3) y = pmin + minGap * 0.3;
+      prev = y;
+
+      SLevel lv = g_levels[i];
+      double curPrice = labelPrice[i];
+      color col = (lv.type == 1) ? InpColorSupport : InpColorResist;
+      if(lv.isSlant) col = InpColorSlant;
+      if(lv.broken) col = InpColorBroken;
+      if(lv.isRound) col = InpColorRound;
+
+      if(MathAbs(y - curPrice) > minGap * 0.35)
+        {
+         string cn = PFX + "TXT_C" + IntegerToString(i);
+         ObjectCreate(0, cn, OBJ_TREND, 0, now + 1 * ps, curPrice, now + 2 * ps, y);
+         ObjectSetInteger(0, cn, OBJPROP_COLOR, col);
+         ObjectSetInteger(0, cn, OBJPROP_STYLE, STYLE_DOT);
+         ObjectSetInteger(0, cn, OBJPROP_WIDTH, 1);
+         ObjectSetInteger(0, cn, OBJPROP_RAY_RIGHT, false);
+         ObjectSetInteger(0, cn, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(0, cn, OBJPROP_HIDDEN, true);
+         ObjectSetInteger(0, cn, OBJPROP_BACK, false);
+        }
+
+      string txt = LevelText(lv, curPrice);
       string tn = PFX + "TXT_" + IntegerToString(i);
-      ObjectCreate(0, tn, OBJ_TEXT, 0, now + 1 * ps, curPrice);
+      ObjectCreate(0, tn, OBJ_TEXT, 0, now + 1 * ps, y);
       ObjectSetString(0, tn, OBJPROP_TEXT, txt);
-      ObjectSetString(0, tn, OBJPROP_TOOLTIP, tip);
+      ObjectSetString(0, tn, OBJPROP_TOOLTIP, LevelTooltip(lv));
+      ObjectSetString(0, tn, OBJPROP_FONT, "Segoe UI");
       ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, InpLabelFontSize);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, ANCHOR_LEFT);
@@ -1094,6 +1145,8 @@ void DrawLevels(const int need, const datetime &t[])
 void DrawSignals(const datetime &t[])
   {
    ObjectsDeleteAll(0, PFX + "SIG_");
+   g_busyCount = 0;
+   ArrayResize(g_busy, 0);
 
    for(int i = 0; i < g_signalCount; i++)
      {
@@ -1122,7 +1175,19 @@ void DrawSignals(const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_BACK, false);
+
+      ArrayResize(g_busy, g_busyCount + 1);
+      g_busy[g_busyCount] = sg.time;
+      g_busyCount++;
      }
+  }
+//+------------------------------------------------------------------+
+bool TimeBusy(const datetime tm)
+  {
+   int span = 2 * PeriodSeconds();
+   for(int i = 0; i < g_busyCount; i++)
+      if((long)MathAbs((long)tm - (long)g_busy[i]) < span) return(true);
+   return(false);
   }
 //+------------------------------------------------------------------+
 string LevelText(const SLevel &lv, const double curPrice)
@@ -1423,17 +1488,20 @@ void DrawHidden(const datetime &t[])
                    ? "СКРЫТАЯ ПОКУПКА: цена обновила минимум, но объёмные покупки поглотили продажи — крупный участник набирает лонг. Вероятен разворот вверх."
                    : "СКРЫТАЯ ПРОДАЖА: цена обновила максимум, но объёмные продажи поглотили покупки — крупный участник набирает шорт. Вероятен разворот вниз.";
       ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
-      string an = PFX + "HIDA_" + IntegerToString(i);
-      ObjectCreate(0, an, OBJ_ARROW, 0, hg.time, hg.price);
-      ObjectSetInteger(0, an, OBJPROP_ARROWCODE, (hg.dir == 1) ? 233 : 234);
-      ObjectSetInteger(0, an, OBJPROP_COLOR, (hg.dir == 1) ? clrMediumSeaGreen : clrIndianRed);
-      ObjectSetInteger(0, an, OBJPROP_WIDTH, 1);
-      double aoff = g_atr * 0.3;
-      ObjectSetDouble(0, an, OBJPROP_PRICE, (hg.dir == 1) ? hg.price - aoff : hg.price + aoff);
-      ObjectSetInteger(0, an, OBJPROP_ANCHOR, (hg.dir == 1) ? ANCHOR_TOP : ANCHOR_BOTTOM);
-      ObjectSetString(0, an, OBJPROP_TOOLTIP, tip);
-      ObjectSetInteger(0, an, OBJPROP_SELECTABLE, false);
-      ObjectSetInteger(0, an, OBJPROP_HIDDEN, true);
+      if(!TimeBusy(hg.time))
+        {
+         string an = PFX + "HIDA_" + IntegerToString(i);
+         ObjectCreate(0, an, OBJ_ARROW, 0, hg.time, hg.price);
+         ObjectSetInteger(0, an, OBJPROP_ARROWCODE, (hg.dir == 1) ? 233 : 234);
+         ObjectSetInteger(0, an, OBJPROP_COLOR, (hg.dir == 1) ? clrMediumSeaGreen : clrIndianRed);
+         ObjectSetInteger(0, an, OBJPROP_WIDTH, 1);
+         double aoff = g_atr * 0.3;
+         ObjectSetDouble(0, an, OBJPROP_PRICE, (hg.dir == 1) ? hg.price - aoff : hg.price + aoff);
+         ObjectSetInteger(0, an, OBJPROP_ANCHOR, (hg.dir == 1) ? ANCHOR_TOP : ANCHOR_BOTTOM);
+         ObjectSetString(0, an, OBJPROP_TOOLTIP, tip);
+         ObjectSetInteger(0, an, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(0, an, OBJPROP_HIDDEN, true);
+        }
       ObjectSetInteger(0, nm, OBJPROP_COLOR, (hg.dir == 1) ? clrMediumSeaGreen : clrIndianRed);
       ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 7);
       ObjectSetInteger(0, nm, OBJPROP_ANCHOR, (hg.dir == 1) ? ANCHOR_UPPER : ANCHOR_LOWER);
@@ -1499,6 +1567,7 @@ void DrawScalps(const datetime &t[])
    for(int i = 0; i < g_scalpCount; i++)
      {
       SSignal sg = g_scalps[i];
+      if(TimeBusy(sg.time)) continue;
       string nm = PFX + "SCP_" + IntegerToString(i);
       double offset = g_atr * 0.25;
       ObjectCreate(0, nm, OBJ_ARROW, 0, sg.time, sg.price);
@@ -1907,7 +1976,7 @@ void AdvLabel(const int line, const string text, const color col, const string t
    ObjectSetString(0, nm, OBJPROP_TEXT, text);
    ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
    ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 9);
-   ObjectSetString(0, nm, OBJPROP_FONT, "Arial");
+   ObjectSetString(0, nm, OBJPROP_FONT, "Segoe UI");
    if(tip != "") ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
    ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
