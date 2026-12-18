@@ -378,12 +378,12 @@ void BuildSlantLevels(const int need, const double &h[], const double &l[], cons
    int ph[], pl[];
    FindPivots(need, h, l, ph, pl);
 
-   SlantFromPivots(ph, h, tol, need, -1);
-   SlantFromPivots(pl, l, tol, need, 1);
+   SlantFromPivots(ph, h, tol, need, t, -1);
+   SlantFromPivots(pl, l, tol, need, t, 1);
   }
 //+------------------------------------------------------------------+
 void SlantFromPivots(const int &pivots[], const double &price[], const double tol,
-                     const int need, const int type)
+                     const int need, const datetime &t[], const int type)
   {
    int n = ArraySize(pivots);
    int maxPairs = 2;
