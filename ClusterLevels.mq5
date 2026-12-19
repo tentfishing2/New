@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "6.00"
+#property version   "6.10"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -70,6 +70,8 @@ input bool   InpGradientBG     = true;    // Градиентный фон (пр
 input group "=== Доп. анализ ==="
 input bool   InpShowImbalance  = true;    // Дисбалансы (FVG)
 input bool   InpShowDiverg     = true;    // Дивергенции дельты
+input bool   InpShowReversals  = true;    // Мультифакторные развороты (золотые стрелки)
+input int    InpRevScoreMin    = 2;       // Мин. число факторов разворота (2-4)
 input group "=== Риск и торговля ==="
 input double InpRiskPercent    = 1.0;     // Риск на сделку, % от депозита
 input double InpDeposit        = 0;       // Депозит для расчёта (0 = баланс счёта)
@@ -193,6 +195,8 @@ datetime g_newsAt = 0;
 int      g_newsLevel = 0;
 datetime g_busy[];
 int      g_busyCount = 0;
+SSignal  g_revs[];
+int      g_revCount = 0;
 double   g_normSpread = 0;
 string   g_sessionStr = "";
 bool     g_liquidOK = true;
@@ -409,6 +413,8 @@ void UpdateAll(const int rates_total,
    ArrayResize(g_fvg, 0);
    g_divCount = 0;
    ArrayResize(g_divs, 0);
+   g_revCount = 0;
+   ArrayResize(g_revs, 0);
    g_maxTickVol = 0;
    g_tickCount = 0;
    g_bigTrade = false;
@@ -427,6 +433,7 @@ void UpdateAll(const int rates_total,
    FindScalps(need, o, h, l, c, t);
    if(InpShowImbalance) FindImbalance(need, h, l, t);
    if(InpShowDiverg) FindDivergence(need, h, l, t);
+   if(InpShowReversals) FindReversals(need, o, h, l, c, t);
    FindFVGEntries(need, o, h, l, c, t);
    ComputeStats(h, l);
    UpdateSession();
@@ -438,6 +445,7 @@ void UpdateAll(const int rates_total,
    if(InpShowSignals) DrawSignals(t);
    if(InpShowImbalance) DrawImbalance(t);
    if(InpShowDiverg) DrawDivergence(t);
+   if(InpShowReversals) DrawReversals(t);
    DrawHidden(t);
    DrawScalps(t);
    DrawAccum(c[0], t);
@@ -1140,7 +1148,7 @@ void DrawLevels(const int need, const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_BACK, true);
 
-      string tip = LevelTooltip(lv);
+      string tip = WrapText(LevelTooltip(lv));
       ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
       labelPrice[i] = curPrice;
      }
@@ -1191,7 +1199,7 @@ void DrawLevels(const int need, const datetime &t[])
       string tn = PFX + "TXT_" + IntegerToString(i);
       ObjectCreate(0, tn, OBJ_TEXT, 0, now + 1 * ps, y);
       ObjectSetString(0, tn, OBJPROP_TEXT, txt);
-      ObjectSetString(0, tn, OBJPROP_TOOLTIP, LevelTooltip(lv));
+      ObjectSetString(0, tn, OBJPROP_TOOLTIP, tip);
       ObjectSetString(0, tn, OBJPROP_FONT, "Segoe UI");
       ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, InpLabelFontSize);
@@ -1230,7 +1238,7 @@ void DrawSignals(const datetime &t[])
          ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_BOTTOM);
         }
       string risk = RiskText(sg.price, sg.sl, sg.tp);
-      string tipSig = StringFormat("%s\nSL %s   TP %s", sg.reason,
+      string tipSig = StringFormat("%s\nSL %s   TP %s", WrapText(sg.reason, 52),
                                    DoubleToString(sg.sl, _Digits),
                                    DoubleToString(sg.tp, _Digits));
       if(risk != "") tipSig = tipSig + "\n" + risk;
@@ -1343,7 +1351,7 @@ void DrawHTF()
       ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 10);
       ObjectSetString(0, nm, OBJPROP_FONT, "Arial Black");
       ObjectSetString(0, nm, OBJPROP_TOOLTIP,
-                      "Тренд старшего таймфрейма по EMA50. Сигналы против этого направления отфильтрованы — торгуйте в сторону бейджа.");
+                      WrapText("Тренд старшего таймфрейма по EMA50. Сигналы против этого направления отфильтрованы — торгуйте в сторону бейджа."));
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       line++;
@@ -1463,12 +1471,12 @@ void DrawStructure(const datetime &t[], const double &h[], const double &l[])
       ObjectSetString(0, tn, OBJPROP_TEXT, ev.choch ? "СМЕНА ХАРАКТЕРА" : "ПРОБОЙ СТРУКТУРЫ");
       ObjectSetString(0, nm, OBJPROP_TOOLTIP,
                       ev.choch
-                      ? "СМЕНА ХАРАКТЕРА: первый пробой против текущего тренда — ранний признак разворота. Не входите сразу: ждите стрелку или следующий пробой в новую сторону."
-                      : "ПРОБОЙ СТРУКТУРЫ: цена пробила предыдущий максимум/минимум — тренд продолжается. Работайте по направлению пробоя, откат к линии — точка входа.");
+                      ? WrapText("СМЕНА ХАРАКТЕРА: первый пробой против текущего тренда — ранний признак разворота. Не входите сразу: ждите стрелку или следующий пробой в новую сторону.")
+                      : WrapText("ПРОБОЙ СТРУКТУРЫ: цена пробила предыдущий максимум/минимум — тренд продолжается. Работайте по направлению пробоя, откат к линии — точка входа."));
       ObjectSetString(0, tn, OBJPROP_TOOLTIP,
                       ev.choch
-                      ? "СМЕНА ХАРАКТЕРА: первый пробой против текущего тренда — ранний признак разворота. Не входите сразу: ждите стрелку или следующий пробой в новую сторону."
-                      : "ПРОБОЙ СТРУКТУРЫ: цена пробила предыдущий максимум/минимум — тренд продолжается. Работайте по направлению пробоя, откат к линии — точка входа.");
+                      ? WrapText("СМЕНА ХАРАКТЕРА: первый пробой против текущего тренда — ранний признак разворота. Не входите сразу: ждите стрелку или следующий пробой в новую сторону.")
+                      : WrapText("ПРОБОЙ СТРУКТУРЫ: цена пробила предыдущий максимум/минимум — тренд продолжается. Работайте по направлению пробоя, откат к линии — точка входа."));
       ObjectSetInteger(0, tn, OBJPROP_COLOR, col);
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 7);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (ev.dir == 1) ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
@@ -1485,7 +1493,7 @@ void DrawStructure(const datetime &t[], const double &h[], const double &l[])
       ObjectCreate(0, tn, OBJ_TEXT, 0, sw.time, y);
       ObjectSetString(0, tn, OBJPROP_TEXT, "СНЯТИЕ СТОПОВ");
       ObjectSetString(0, tn, OBJPROP_TOOLTIP,
-                      "СНЯТИЕ СТОПОВ: цена проколола уровень и закрылась обратно. Крупный игрок собрал стопы — здесь часто начинается разворот. Ищите вход от уровня в обратную сторону.");
+                      WrapText("СНЯТИЕ СТОПОВ: цена проколола уровень и закрылась обратно. Крупный игрок собрал стопы — здесь часто начинается разворот. Ищите вход от уровня в обратную сторону."));
       ObjectSetInteger(0, tn, OBJPROP_COLOR, C'170,130,200');
       ObjectSetInteger(0, tn, OBJPROP_FONTSIZE, 6);
       ObjectSetInteger(0, tn, OBJPROP_ANCHOR, (sw.dir == -1) ? ANCHOR_LOWER : ANCHOR_UPPER);
@@ -1548,8 +1556,8 @@ void DrawHidden(const datetime &t[])
       ObjectCreate(0, nm, OBJ_TEXT, 0, hg.time, y);
       ObjectSetString(0, nm, OBJPROP_TEXT, (hg.dir == 1) ? "СКРЫТАЯ ПОКУПКА" : "СКРЫТАЯ ПРОДАЖА");
       string tip = (hg.dir == 1)
-                   ? "СКРЫТАЯ ПОКУПКА: цена обновила минимум, но объёмные покупки поглотили продажи — крупный участник набирает лонг. Вероятен разворот вверх."
-                   : "СКРЫТАЯ ПРОДАЖА: цена обновила максимум, но объёмные продажи поглотили покупки — крупный участник набирает шорт. Вероятен разворот вниз.";
+                   ? WrapText("СКРЫТАЯ ПОКУПКА: цена обновила минимум, но объёмные покупки поглотили продажи — крупный участник набирает лонг. Вероятен разворот вверх.")
+                   : WrapText("СКРЫТАЯ ПРОДАЖА: цена обновила максимум, но объёмные продажи поглотили покупки — крупный участник набирает шорт. Вероятен разворот вниз.");
       ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
       if(!TimeBusy(hg.time))
         {
@@ -1648,7 +1656,7 @@ void DrawScalps(const datetime &t[])
          ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_BOTTOM);
         }
       string riskS = RiskText(sg.price, sg.sl, sg.tp);
-      string tipS = StringFormat("%s\nSL %s   TP %s\nЭкспирация: 2-4 бара", sg.reason,
+      string tipS = StringFormat("%s\nSL %s   TP %s\nЭкспирация: 2-4 бара", WrapText(sg.reason, 52),
                                  DoubleToString(sg.sl, _Digits),
                                  DoubleToString(sg.tp, _Digits));
       if(riskS != "") tipS = tipS + "\n" + riskS;
@@ -1694,8 +1702,8 @@ void DrawAccum(const double price, const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_RIGHT);
       ObjectSetString(0, nm, OBJPROP_TOOLTIP,
                       isBuy
-                      ? "СКУПКА: ценовая зона, где крупные участники набирали покупки — работает как поддержка, отсюда цена часто отскакивает."
-                      : "РАЗДАЧА: ценовая зона, где крупные участники раздавали позиции — работает как сопротивление, сюда цена часто упирается.");
+                      ? WrapText("СКУПКА: ценовая зона, где крупные участники набирали покупки — работает как поддержка, отсюда цена часто отскакивает.")
+                      : WrapText("РАЗДАЧА: ценовая зона, где крупные участники раздавали позиции — работает как сопротивление, сюда цена часто упирается."));
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       found++;
@@ -1790,7 +1798,7 @@ void DrawImbalance(const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_BACK, true);
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
-      ObjectSetString(0, nm, OBJPROP_TOOLTIP, "Дисбаланс (FVG): зона неэффективности — цена часто возвращается и отбивается");
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP, WrapText("Дисбаланс (FVG): зона неэффективности — цена часто возвращается и отбивается от неё. Усиление: если зона совпадает с уровнем S/R."));
 
       double mid = (f.p1 + f.p2) * 0.5;
       string tn = PFX + "FVGT_" + IntegerToString(i);
@@ -1865,9 +1873,9 @@ void DrawDivergence(const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetString(0, nm, OBJPROP_TOOLTIP,
-                      (dv.dir == 1)
+                      WrapText((dv.dir == 1)
                       ? "Дивергенция: новый минимум цены при покупках в дельте — продавцы иссякают, вероятен разворот вверх"
-                      : "Дивергенция: новый максимум цены при продажах в дельте — покупатели иссякают, вероятен разворот вниз");
+                      : "Дивергенция: новый максимум цены при продажах в дельте — покупатели иссякают, вероятен разворот вниз"));
      }
   }
 //+------------------------------------------------------------------+
@@ -2101,7 +2109,7 @@ void AdvLabel(const int line, const string text, const color col, const string t
    ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
    ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 9);
    ObjectSetString(0, nm, OBJPROP_FONT, "Segoe UI");
-   if(tip != "") ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
+   if(tip != "") ObjectSetString(0, nm, OBJPROP_TOOLTIP, WrapText(tip));
    ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
   }
@@ -2268,9 +2276,161 @@ void DrawBigTrade(const datetime &t[])
    ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 6);
    ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_LOWER);
    ObjectSetString(0, nm, OBJPROP_TOOLTIP,
-                   "Одна сделка (или пачка) в десятки раз больше средней — след крупного игрока. Смотрите, куда пошла цена после: туда и держится давление.");
+                   WrapText("Одна сделка (или пачка) в десятки раз больше средней — след крупного игрока. Смотрите, куда пошла цена после: туда и держится давление."));
    ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+  }
+//+------------------------------------------------------------------+
+//| Перенос длинных строк в подсказках                               |
+//+------------------------------------------------------------------+
+string WrapText(const string src, const int width = 58)
+  {
+   int len = StringLen(src);
+   if(len <= width) return(src);
+   string out = "";
+   int pos = 0;
+   bool first = true;
+   while(pos < len)
+     {
+      int space = -1;
+      int lim = MathMin(pos + width, len);
+      for(int i = pos; i < lim; i++)
+         if(StringGetCharacter(src, i) == ' ') space = i;
+      int take = (space > pos) ? (space - pos) : (lim - pos);
+      if(!first) out += "\n";
+      out += StringSubstr(src, pos, take);
+      first = false;
+      pos += take;
+      while(pos < len && StringGetCharacter(src, pos) == ' ') pos++;
+     }
+   return(out);
+  }
+//+------------------------------------------------------------------+
+//| Мультифакторный детектор разворотов: золотые стрелки             |
+//+------------------------------------------------------------------+
+void CalcRSI(const double &c[], const int need, double &rsi[])
+  {
+   ArrayResize(rsi, need);
+   for(int b = 0; b < need; b++)
+     {
+      double g = 0, lss = 0;
+      for(int k = 1; k <= 14 && b + k < need; k++)
+        {
+         double d = c[b + k - 1] - c[b + k];
+         if(d > 0) g += d;
+         else lss -= d;
+        }
+      if(lss > 0) rsi[b] = 100.0 - 100.0 / (1.0 + (g / 14.0) / (lss / 14.0));
+      else rsi[b] = (g > 0) ? 100.0 : 50.0;
+     }
+  }
+//+------------------------------------------------------------------+
+void FindReversals(const int need, const double &o[], const double &h[], const double &l[],
+                   const double &c[], const datetime &t[])
+  {
+   double rsi[];
+   CalcRSI(c, need, rsi);
+   int lastB = 100000;
+   int scan = MathMin(120, need - InpPivotPeriod - 12);
+
+   for(int b = scan; b >= InpPivotPeriod + 2; b--)
+     {
+      if(lastB != 100000 && b - lastB < 5) continue;
+
+      int w1 = b + 1;
+      int w2 = MathMin(b + 10, need - 1);
+      if(w2 <= w1) continue;
+      double prevLL = l[ArrayMinimum(l, w1, w2 - w1 + 1)];
+      double prevHH = h[ArrayMaximum(h, w1, w2 - w1 + 1)];
+      int bD = MathMin(b, g_cluster.bars);
+      double dBar = g_cluster.barDelta[bD];
+      bool hasDelta = (b <= g_cluster.bars);
+
+      int htfTrend = 0;
+      for(int i = 0; i < 4; i++)
+         if(g_htfUse[i]) { htfTrend = g_htfTrend[i]; break; }
+
+      double range = h[b] - l[b];
+      if(range <= 0) continue;
+      double lowerWick = MathMin(o[b], c[b]) - l[b];
+      double upperWick = h[b] - MathMax(o[b], c[b]);
+
+      int bScore = 0;
+      string bFactors = "";
+      if(l[b] <= prevLL && c[b] > prevLL) { bScore++; bFactors += "снятие стопов снизу; "; }
+      if(hasDelta && dBar > 0.4 * g_cluster.avgBarVol) { bScore++; bFactors += "поглощение покупками; "; }
+      if(hasDelta && l[b] <= prevLL && dBar > 0) { bScore++; bFactors += "дельта против падения; "; }
+      if(rsi[b] < 32 && rsi[b] <= rsi[b + 1]) { bScore++; bFactors += "перепроданность (RSI<32); "; }
+      if(lowerWick >= 0.55 * range && c[b] > o[b]) { bScore++; bFactors += "длинный хвост снизу; "; }
+      if(htfTrend >= 0 && g_htfUse[0]) { bScore++; bFactors += "старший ТФ не против; "; }
+
+      int sScore = 0;
+      string sFactors = "";
+      if(h[b] >= prevHH && c[b] < prevHH) { sScore++; sFactors += "снятие стопов сверху; "; }
+      if(hasDelta && dBar < -0.4 * g_cluster.avgBarVol) { sScore++; sFactors += "поглощение продажами; "; }
+      if(hasDelta && h[b] >= prevHH && dBar < 0) { sScore++; sFactors += "дельта против роста; "; }
+      if(rsi[b] > 68 && rsi[b] >= rsi[b + 1]) { sScore++; sFactors += "перекупленность (RSI>68); "; }
+      if(upperWick >= 0.55 * range && c[b] < o[b]) { sScore++; sFactors += "длинный хвост сверху; "; }
+      if(htfTrend <= 0 && g_htfUse[0]) { sScore++; sFactors += "старший ТФ не против; "; }
+
+      if(bScore >= InpRevScoreMin)
+        {
+         AddRev(t[b], l[b], 1, bScore, bFactors);
+         lastB = b;
+         continue;
+        }
+      if(sScore >= InpRevScoreMin)
+        {
+         AddRev(t[b], h[b], -1, sScore, sFactors);
+         lastB = b;
+        }
+     }
+  }
+//+------------------------------------------------------------------+
+void AddRev(const datetime time, const double price, const int dir,
+            const int score, const string factors)
+  {
+   if(g_revCount >= 30) return;
+   ArrayResize(g_revs, g_revCount + 1);
+   g_revs[g_revCount].time = time;
+   g_revs[g_revCount].price = price;
+   g_revs[g_revCount].dir = dir;
+   g_revs[g_revCount].reason = factors;
+   g_revs[g_revCount].bar = score;
+   g_revCount++;
+  }
+//+------------------------------------------------------------------+
+void DrawReversals(const datetime &t[])
+  {
+   ObjectsDeleteAll(0, PFX + "REV_");
+   int maxDraw = MathMax(0, g_revCount - 20);
+   for(int i = 0; i < g_revCount; i++)
+     {
+      if(i < maxDraw) continue;
+      SSignal rv = g_revs[i];
+      string nm = PFX + "REV_" + IntegerToString(i);
+      double offset = g_atr * 0.45;
+      ObjectCreate(0, nm, OBJ_ARROW, 0, rv.time, rv.price);
+      ObjectSetInteger(0, nm, OBJPROP_ARROWCODE, (rv.dir == 1) ? 233 : 234);
+      ObjectSetInteger(0, nm, OBJPROP_COLOR, C'240,200,110');
+      ObjectSetInteger(0, nm, OBJPROP_WIDTH, 1);
+      if(rv.dir == 1)
+        {
+         ObjectSetDouble(0, nm, OBJPROP_PRICE, rv.price - offset);
+         ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_TOP);
+        }
+      else
+        {
+         ObjectSetDouble(0, nm, OBJPROP_PRICE, rv.price + offset);
+         ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_BOTTOM);
+        }
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
+                      StringFormat("РАЗВОРОТ: совпало %d факторов:\n%s\nВход — только после закрытия бара в новую сторону. Стоп — за экстремум бара.",
+                                   rv.bar, WrapText(rv.reason, 56)));
+      ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, nm, OBJPROP_BACK, false);
+     }
   }
 //+------------------------------------------------------------------+
 //| Алерты: подход, пробой, новый сигнал                             |
