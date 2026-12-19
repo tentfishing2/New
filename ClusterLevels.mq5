@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "6.11"
+#property version   "6.12"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -1175,6 +1175,7 @@ void DrawLevels(const int need, const datetime &t[])
       prev = y;
 
       SLevel lv = g_levels[i];
+      string tip = WrapText(LevelTooltip(lv));
       double curPrice = labelPrice[i];
       color col = (lv.type == 1) ? InpColorSupport : InpColorResist;
       if(lv.isSlant) col = InpColorSlant;
