@@ -1098,6 +1098,7 @@ void DrawLevels(const int need, const datetime &t[])
    for(int i = 0; i < g_levelCount; i++)
      {
       SLevel lv = g_levels[i];
+      string tip = WrapText(LevelTooltip(lv));
       string nm = PFX + "LVL_" + IntegerToString(i);
       color col;
       ENUM_LINE_STYLE st;
@@ -1148,8 +1149,6 @@ void DrawLevels(const int need, const datetime &t[])
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_BACK, true);
 
-      string tip = WrapText(LevelTooltip(lv));
-      ObjectSetString(0, nm, OBJPROP_TOOLTIP, tip);
       labelPrice[i] = curPrice;
      }
 
