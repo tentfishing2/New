@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "5.10"
+#property version   "6.00"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -70,6 +70,11 @@ input bool   InpGradientBG     = true;    // Градиентный фон (пр
 input group "=== Доп. анализ ==="
 input bool   InpShowImbalance  = true;    // Дисбалансы (FVG)
 input bool   InpShowDiverg     = true;    // Дивергенции дельты
+input group "=== Риск и торговля ==="
+input double InpRiskPercent    = 1.0;     // Риск на сделку, % от депозита
+input double InpDeposit        = 0;       // Депозит для расчёта (0 = баланс счёта)
+input bool   InpSounds         = true;    // Звуковые уведомления
+input string InpRadarSymbols   = "EURUSD,GBPUSD,XAUUSD,USDJPY"; // Радар инструментов
 input group "=== Алерты ==="
 input bool   InpAlerts         = false;   // Включить алерты
 input double InpAlertDistATR   = 0.25;    // Дистанция подхода, доли ATR
@@ -103,6 +108,7 @@ struct SSignal
    string            reason;
    double            sl;
    double            tp;
+   int               bar;         // серия-индекс бара сигнала
   };
 
 struct SCluster
@@ -187,6 +193,22 @@ datetime g_newsAt = 0;
 int      g_newsLevel = 0;
 datetime g_busy[];
 int      g_busyCount = 0;
+double   g_normSpread = 0;
+string   g_sessionStr = "";
+bool     g_liquidOK = true;
+int      g_statWin = 0;
+int      g_statTotal = 0;
+double   g_statRR = 0;
+int      g_radarHandle[4];
+string   g_radarNames[4];
+int      g_radarCount = 0;
+double   g_radarTrend[4];
+double   g_radarCorr[4];
+double   g_maxTickVol = 0;
+int      g_tickCount = 0;
+bool     g_bigTrade = false;
+double   g_bigTradePrice = 0;
+datetime g_bigTradeTime = 0;
 
 double   g_pPrice[MAX_STORED];
 int      g_pOrigType[MAX_STORED];
@@ -230,6 +252,24 @@ int OnInit()
          g_htfUse[i] = (g_htfHandle[i] != INVALID_HANDLE);
         }
      }
+
+   g_radarCount = 0;
+   string parts[];
+   int np = StringSplit(InpRadarSymbols, ',', parts);
+   for(int i = 0; i < np && g_radarCount < 4; i++)
+     {
+      string sym = parts[i];
+      StringTrimLeft(sym);
+      StringTrimRight(sym);
+      if(sym == "" || sym == _Symbol) continue;
+      int hnd = iMA(sym, PERIOD_CURRENT, 50, 0, MODE_EMA, PRICE_CLOSE);
+      if(hnd == INVALID_HANDLE) continue;
+      g_radarHandle[g_radarCount] = hnd;
+      g_radarNames[g_radarCount] = sym;
+      g_radarTrend[g_radarCount] = 0;
+      g_radarCorr[g_radarCount] = 0;
+      g_radarCount++;
+     }
    return(INIT_SUCCEEDED);
   }
 //+------------------------------------------------------------------+
@@ -238,6 +278,8 @@ void OnDeinit(const int reason)
    ObjectsDeleteAll(0, PFX);
    for(int i = 0; i < 4; i++)
       if(g_htfHandle[i] != INVALID_HANDLE) IndicatorRelease(g_htfHandle[i]);
+   for(int i = 0; i < g_radarCount; i++)
+      if(g_radarHandle[i] != INVALID_HANDLE) IndicatorRelease(g_radarHandle[i]);
    ChartRedraw();
   }
 //+------------------------------------------------------------------+
@@ -367,6 +409,9 @@ void UpdateAll(const int rates_total,
    ArrayResize(g_fvg, 0);
    g_divCount = 0;
    ArrayResize(g_divs, 0);
+   g_maxTickVol = 0;
+   g_tickCount = 0;
+   g_bigTrade = false;
 
    if(InpGradientBG) UpdateBackground();
 
@@ -383,6 +428,10 @@ void UpdateAll(const int rates_total,
    if(InpShowImbalance) FindImbalance(need, h, l, t);
    if(InpShowDiverg) FindDivergence(need, h, l, t);
    FindFVGEntries(need, o, h, l, c, t);
+   ComputeStats(h, l);
+   UpdateSession();
+   UpdateSpread();
+   UpdateRadar(c);
    UpdateNews();
    DrawLevels(need, t);
    if(InpShowBOS || InpShowSweeps) DrawStructure(t, h, l);
@@ -392,6 +441,7 @@ void UpdateAll(const int rates_total,
    DrawHidden(t);
    DrawScalps(t);
    DrawAccum(c[0], t);
+   DrawBigTrade(t);
    DrawAdvice(c[0]);
    if(InpShowHTF) DrawHTF();
    CheckAlerts(need, h, l, c);
@@ -471,6 +521,13 @@ void BuildCluster(const int need,
             if(bi < 0) bi = 0;
 
             double vol = (ticks[k].volume > 0) ? (double)ticks[k].volume : 1.0;
+            if(vol > g_maxTickVol)
+              {
+               g_maxTickVol = vol;
+               g_bigTradePrice = price;
+               g_bigTradeTime = ticks[k].time;
+              }
+            g_tickCount++;
             int r = (int)((price - pmin) / g_cluster.rowSize);
             if(r < 0) r = 0;
             if(r >= rows) r = rows - 1;
@@ -481,6 +538,9 @@ void BuildCluster(const int need,
             g_cluster.delta += d;
             if(bi <= bars) g_cluster.barDelta[bi] += d;
            }
+
+         if(g_tickCount > 50 && g_maxTickVol > 15.0 * (g_cluster.totalVol / g_tickCount))
+            g_bigTrade = true;
         }
      }
 
@@ -904,7 +964,7 @@ void FindSignals(const int need,
                AddSignal(t[b], l[b], 1,
                          StringFormat("Отбой от поддержки %s: сила %.0f%%, покупки поглотили продажи",
                                       DoubleToString(L, _Digits), lv.strength * 100),
-                         L - g_atr * 1.0, L + g_atr * 2.0);
+                         L - g_atr * 1.0, L + g_atr * 2.0, b);
                lastSigBar[i] = b;
                continue;
               }
@@ -921,7 +981,7 @@ void FindSignals(const int need,
                AddSignal(t[b], h[b], -1,
                          StringFormat("Отбой от сопротивления %s: сила %.0f%%, продажи поглотили покупки",
                                       DoubleToString(L, _Digits), lv.strength * 100),
-                         L + g_atr * 1.0, L - g_atr * 2.0);
+                         L + g_atr * 1.0, L - g_atr * 2.0, b);
                lastSigBar[i] = b;
                continue;
               }
@@ -935,14 +995,14 @@ void FindSignals(const int need,
               {
                AddSignal(t[b], L, 1,
                          StringFormat("Пробой R %s вверх, дельта подтверждает", DoubleToString(L, _Digits)),
-                         L - g_atr * 1.5, L + g_atr * 3.0);
+                         L - g_atr * 1.5, L + g_atr * 3.0, b);
                lastSigBar[i] = b;
               }
             else if(brokeDn)
               {
                AddSignal(t[b], L, -1,
                          StringFormat("Пробой S %s вниз, дельта подтверждает", DoubleToString(L, _Digits)),
-                         L + g_atr * 1.5, L - g_atr * 3.0);
+                         L + g_atr * 1.5, L - g_atr * 3.0, b);
                lastSigBar[i] = b;
               }
            }
@@ -962,7 +1022,7 @@ void FindSignals(const int need,
   }
 //+------------------------------------------------------------------+
 void AddSignal(const datetime time, const double price, const int dir,
-               const string reason, const double sl, const double tp)
+               const string reason, const double sl, const double tp, const int bar)
   {
    if(g_signalCount >= InpMaxSignals) return;
    ArrayResize(g_signals, g_signalCount + 1);
@@ -972,6 +1032,7 @@ void AddSignal(const datetime time, const double price, const int dir,
    g_signals[g_signalCount].reason = reason;
    g_signals[g_signalCount].sl = sl;
    g_signals[g_signalCount].tp = tp;
+   g_signals[g_signalCount].bar = bar;
    g_signalCount++;
   }
 //+------------------------------------------------------------------+
@@ -1168,10 +1229,12 @@ void DrawSignals(const datetime &t[])
          ObjectSetDouble(0, nm, OBJPROP_PRICE, sg.price + offset);
          ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_BOTTOM);
         }
-      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
-                      StringFormat("%s\nSL %s   TP %s", sg.reason,
+      string risk = RiskText(sg.price, sg.sl, sg.tp);
+      string tipSig = StringFormat("%s\nSL %s   TP %s", sg.reason,
                                    DoubleToString(sg.sl, _Digits),
-                                   DoubleToString(sg.tp, _Digits)));
+                                   DoubleToString(sg.tp, _Digits));
+      if(risk != "") tipSig = tipSig + "\n" + risk;
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP, tipSig);
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_BACK, false);
@@ -1584,11 +1647,12 @@ void DrawScalps(const datetime &t[])
          ObjectSetDouble(0, nm, OBJPROP_PRICE, sg.price + offset);
          ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_BOTTOM);
         }
-      ObjectSetString(0, nm, OBJPROP_TOOLTIP,
-                      StringFormat("%s\nSL %s   TP %s\nЭкспирация: 2-4 бара",
-                                   sg.reason,
-                                   DoubleToString(sg.sl, _Digits),
-                                   DoubleToString(sg.tp, _Digits)));
+      string riskS = RiskText(sg.price, sg.sl, sg.tp);
+      string tipS = StringFormat("%s\nSL %s   TP %s\nЭкспирация: 2-4 бара", sg.reason,
+                                 DoubleToString(sg.sl, _Digits),
+                                 DoubleToString(sg.tp, _Digits));
+      if(riskS != "") tipS = tipS + "\n" + riskS;
+      ObjectSetString(0, nm, OBJPROP_TOOLTIP, tipS);
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
       ObjectSetInteger(0, nm, OBJPROP_BACK, false);
@@ -1660,14 +1724,14 @@ void FindFVGEntries(const int need, const double &o[], const double &h[], const 
            {
             AddSignal(t[b], mid, 1,
                       "Вход от дисбаланса (FVG): цена вернулась в зону неэффективности, покупки подтверждают",
-                      zg.p1 - g_atr, mid + 2.0 * g_atr);
+                      zg.p1 - g_atr, mid + 2.0 * g_atr, b);
             break;
            }
          if(zg.dir == -1 && c[b] < mid && dBar < 0)
            {
             AddSignal(t[b], mid, -1,
                       "Вход от дисбаланса (FVG): цена вернулась в зону неэффективности, продажи подтверждают",
-                      zg.p2 + g_atr, mid - 2.0 * g_atr);
+                      zg.p2 + g_atr, mid - 2.0 * g_atr, b);
             break;
            }
         }
@@ -1874,6 +1938,28 @@ void DrawAdvice(const double price)
    bool inBalance = (range > 0 && price > g_cluster.val + 0.25 * range &&
                      price < g_cluster.vah - 0.25 * range);
 
+   datetime bt = (datetime)SeriesInfoInteger(_Symbol, _Period, SERIES_LASTBAR_DATE);
+
+   string verdict = "ВЕРДИКТ: выждать — свежих сигналов нет";
+   color vc = clrSilver;
+   string vTip = "Итог всей аналитики одной строкой. «Выждать» — торговать сейчас не рекомендуется. Наведите на стрелку входа — там точка, стоп, цель, лот и R:R.";
+   if(g_signalCount > 0)
+     {
+      SSignal sg = g_signals[g_signalCount - 1];
+      if((long)(bt - sg.time) < 4 * PeriodSeconds())
+        {
+         verdict = StringFormat("ВЕРДИКТ: %s @ %s · стоп %s · цель %s · экспирация ~4 бар.",
+                                (sg.dir == 1) ? "ПОКУПКА" : "ПРОДАЖА",
+                                DoubleToString(sg.price, _Digits),
+                                DoubleToString(sg.sl, _Digits),
+                                DoubleToString(sg.tp, _Digits));
+         vc = (sg.dir == 1) ? InpColorBull : InpColorBear;
+         string rt = RiskText(sg.price, sg.sl, sg.tp);
+         if(rt != "") vTip = vTip + "\n" + rt;
+        }
+     }
+   AdvLabel(0, verdict, vc, vTip);
+
    string regime;
    color rc;
    if(inBalance && MathAbs(dNorm) < 0.2)      { regime = "ФЛЕТ / РАВНОВЕСИЕ"; rc = clrSilver; }
@@ -1893,7 +1979,7 @@ void DrawAdvice(const double price)
          break;
         }
      }
-   AdvLabel(0, StringFormat("Режим: %s · Дельта %+.0f (%s давят)%s",
+   AdvLabel(1, StringFormat("Режим: %s · Дельта %+.0f (%s давят)%s",
                             regime, g_cluster.delta, dDir, htfStr), rc,
             "Режим рынка: куда сейчас давит объём. Дельта = разница объёмов покупок и продаж по тикам. Плюс — покупатели сильнее, минус — продавцы.");
 
@@ -1920,7 +2006,7 @@ void DrawAdvice(const double price)
       double speed = g_atr * ((align > 0) ? 0.35 : 0.18);
       barsTo = (int)MathCeil(tgtDist / MathMax(speed, Point()));
       mins = barsTo * PeriodSeconds() / 60;
-      AdvLabel(1, StringFormat("Цель: %s %s · %s (сил. %.0f%%) · ~%d бар. ≈ %d мин",
+      AdvLabel(2, StringFormat("Цель: %s %s · %s (сил. %.0f%%) · ~%d бар. ≈ %d мин",
                                role, DoubleToString(tgtPrice, _Digits), effect,
                                MathMax(lv.strength, lv.breakProb) * 100, barsTo, mins),
                (lv.type == 1) ? InpColorSupport : InpColorResist,
@@ -1937,32 +2023,70 @@ void DrawAdvice(const double price)
       else
         { advice = StringFormat("ДЕЙСТВОВАТЬ ПО СТРЕЛКАМ · экспирация ~%d бар. (%d мин)",
                                 barsTo, mins); ac = InpColorText; }
-      AdvLabel(2, "Совет: " + advice, ac,
+      AdvLabel(3, "Совет: " + advice, ac,
                "Конкретное действие сейчас. «Ждать пробой» — не входите до закрытия бара за уровнем. «Готовиться к отбою» — входите только по стрелке. «Выждать» — рынок без чёткого движения, сделки рискованны.");
      }
    else
-      AdvLabel(1, "Цель: уровни не найдены", clrSilver);
+      AdvLabel(2, "Цель: уровни не найдены", clrSilver);
 
    if(g_scalpCount > 0)
      {
       SSignal sg = g_scalps[g_scalpCount - 1];
-      AdvLabel(3, StringFormat("Скальп: %s @ %s · экспирация 2-4 бара",
+      AdvLabel(4, StringFormat("Скальп: %s @ %s · экспирация 2-4 бара",
                                (sg.dir == 1) ? "покупка" : "продажа",
                                DoubleToString(sg.price, _Digits)),
                (sg.dir == 1) ? C'110,190,205' : C'175,140,205',
                "Быстрая сделка для малой экспирации: отбой от границы зоны стоимости с подтверждением дельтой. Голубые стрелки — покупка, фиолетовые — продажа.");
      }
    else
-      AdvLabel(3, "Скальп: ждите отбоя от границ зоны стоимости", clrGray,
+      AdvLabel(4, "Скальп: ждите отбоя от границ зоны стоимости", clrGray,
                "Быстрые сделки появляются на отбое от верхней/нижней границы зоны стоимости (VA) с подтверждением дельтой.");
 
    if(g_newsLevel > 0)
-      AdvLabel(4, g_newsText,
+      AdvLabel(8, g_newsText,
                (g_newsLevel == 2) ? C'235,110,110' : clrGold,
                "Экономический календарь MT5. За 30 минут до важной новости и 15 минут после не открывайте сделки: спред расширяется, цена делает резкие выбросы в обе стороны.");
 
-   AdvLabel(5, "% = вероятность события · наведите курсор на любую стрелку/линию — подсказка", clrGray,
-            "Все проценты на графике — вероятность: «ОТБОЙ 74%» означает, что цена с такой вероятностью отскочит от уровня. У каждой стрелки в подсказке есть точка входа, стоп и цель.");
+   double sp = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+   string spStr = StringFormat("спред %.0f пт", sp);
+   color spCol = clrSilver;
+   if(g_normSpread > 0 && sp > g_normSpread * 2.0)
+     {
+      spStr = StringFormat("спред %.0f пт (норма %.0f) — ВЫСОКИЙ, не скальпить", sp, g_normSpread);
+      spCol = C'225,150,110';
+     }
+   string liqStr = g_liquidOK ? "норма" : "низкая";
+   AdvLabel(5, StringFormat("Сессия: %s · ликвидность %s · %s",
+                            g_sessionStr, liqStr, spStr),
+            (g_liquidOK && spCol == clrSilver) ? clrSilver : C'225,150,110',
+            "Время по GMT определяет ликвидность. В азиатскую сессию и вечер движение слабое — скальп-сигналы ненадёжны. Высокий спред (в 2+ раза выше нормы) делает быстрые сделки убыточными: вход должен перекрыть и спред.");
+
+   string radar = "Радар: ";
+   int radarN = 0;
+   for(int i = 0; i < g_radarCount; i++)
+     {
+      if(g_radarTrend[i] == 0) continue;
+      if(radarN > 0) radar += " · ";
+      radar += StringFormat("%s %s", g_radarNames[i], (g_radarTrend[i] == 1) ? "▲" : "▼");
+      if(MathAbs(g_radarCorr[i]) >= 0.6)
+         radar += StringFormat("(%+.0f%%)", g_radarCorr[i] * 100);
+      radarN++;
+     }
+   if(radarN == 0) radar += "нет данных";
+   AdvLabel(6, radar, clrSilver,
+            "Быстрая сводка по другим инструментам: тренд по EMA50 текущего таймфрейма и корреляция с вашим символом (в скобках). Корреляция выше 60% — не открывайте одинаковые позиции по обоим инструментам: это удвоение риска, а не диверсификация.");
+
+   if(g_statTotal > 0)
+     {
+      double wr = 100.0 * g_statWin / g_statTotal;
+      color stCol = (wr >= 55) ? InpColorBull : ((wr < 45) ? InpColorBear : clrSilver);
+      AdvLabel(7, StringFormat("Стрелки на истории: %d из %d в плюс (%.0f%%) · ср. R:R 1:%.1f",
+                               g_statWin, g_statTotal, wr, g_statRR), stCol,
+               "Проверка сигналов на вашем графике: сколько стрелок дошло бы до цели раньше стопа (горизонт 30 баров). Это история, а не гарантия: смотрите динамику и подтверждайте фильтрами.");
+     }
+   else
+      AdvLabel(7, "Стрелки на истории: пока недостаточно сигналов", clrGray,
+               "Как только на графике наберётся несколько отработанных стрелок, здесь появится их статистика: доля дошедших до цели и среднее соотношение риск/прибыль.");
   }
 //+------------------------------------------------------------------+
 void AdvLabel(const int line, const string text, const color col, const string tip = "")
@@ -1982,6 +2106,173 @@ void AdvLabel(const int line, const string text, const color col, const string t
    ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
   }
 //+------------------------------------------------------------------+
+//| Риск-менеджмент: лот под заданный риск и соотношение R:R         |
+//+------------------------------------------------------------------+
+string RiskText(const double entry, const double sl, const double tp)
+  {
+   double balance = (InpDeposit > 0) ? InpDeposit : AccountInfoDouble(ACCOUNT_BALANCE);
+   double riskMoney = balance * InpRiskPercent / 100.0;
+   double tickSize = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   double tickValue = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
+   double slDist = MathAbs(entry - sl);
+   double tpDist = MathAbs(tp - entry);
+   if(tickSize <= 0 || tickValue <= 0 || slDist <= 0) return("");
+
+   double lossPerLot = slDist / tickSize * tickValue;
+   if(lossPerLot <= 0) return("");
+   double lot = riskMoney / lossPerLot;
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   if(step > 0) lot = MathFloor(lot / step) * step;
+   if(lot < minLot)
+      return(StringFormat("Риск %.1f%%: депозита не хватает на минимальный лот с этим стопом", InpRiskPercent));
+   if(lot > maxLot) lot = maxLot;
+   double rr = tpDist / slDist;
+   return(StringFormat("Риск %.1f%% ≈ %.0f %s · лот %.2f · R:R 1:%.1f",
+                       InpRiskPercent, riskMoney,
+                       AccountInfoString(ACCOUNT_CURRENCY), lot, rr));
+  }
+//+------------------------------------------------------------------+
+//| Статистика: сколько стрелок отработало в плюс на истории         |
+//+------------------------------------------------------------------+
+void ComputeStats(const double &h[], const double &l[])
+  {
+   g_statWin = 0;
+   g_statTotal = 0;
+   double rrSum = 0;
+   int rrN = 0;
+
+   for(int i = 0; i < g_signalCount; i++)
+     {
+      SSignal sg = g_signals[i];
+      if(sg.bar < 3) continue;
+      int stop = MathMax(sg.bar - 30, 0);
+      int res = 0;
+      for(int k = sg.bar - 1; k >= stop; k--)
+        {
+         if(sg.dir == 1)
+           {
+            if(l[k] <= sg.sl) { res = -1; break; }
+            if(h[k] >= sg.tp) { res = 1; break; }
+           }
+         else
+           {
+            if(h[k] >= sg.sl) { res = -1; break; }
+            if(l[k] <= sg.tp) { res = 1; break; }
+           }
+        }
+      if(res == 0) continue;
+      g_statTotal++;
+      if(res == 1) g_statWin++;
+      double slDist = MathAbs(sg.price - sg.sl);
+      if(slDist > 0) { rrSum += MathAbs(sg.tp - sg.price) / slDist; rrN++; }
+     }
+   g_statRR = (rrN > 0) ? rrSum / rrN : 0;
+  }
+//+------------------------------------------------------------------+
+//| Сессия и спред: когда торговать можно, когда опасно              |
+//+------------------------------------------------------------------+
+void UpdateSession()
+  {
+   datetime gmt = TimeGMT();
+   MqlDateTime st;
+   TimeToStruct(gmt, st);
+   int h = st.hour;
+   g_liquidOK = true;
+
+   if(st.day_of_week == 0 || st.day_of_week == 6)
+      g_sessionStr = "Выходные";
+   else if(h >= 12 && h < 20)
+      g_sessionStr = "Лондон + Нью-Йорк";
+   else if(h >= 7 && h < 12)
+      g_sessionStr = "Лондон";
+   else if(h >= 20)
+      g_sessionStr = "Вечер США";
+   else
+     {
+      g_sessionStr = "Азия";
+      g_liquidOK = false;
+     }
+  }
+//+------------------------------------------------------------------+
+void UpdateSpread()
+  {
+   double sp = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+   if(g_normSpread <= 0) g_normSpread = sp;
+   g_normSpread = g_normSpread * 0.995 + sp * 0.005;
+  }
+//+------------------------------------------------------------------+
+//| Радар инструментов: тренд и корреляция с текущим символом        |
+//+------------------------------------------------------------------+
+void UpdateRadar(const double &c[])
+  {
+   double own[];
+   ArraySetAsSeries(own, true);
+   int nOwn = CopyClose(_Symbol, PERIOD_CURRENT, 1, 50, own);
+   if(nOwn < 50) nOwn = 0;
+
+   for(int i = 0; i < g_radarCount; i++)
+     {
+      g_radarTrend[i] = 0;
+      if(g_radarHandle[i] == INVALID_HANDLE) continue;
+      double ema[];
+      ArraySetAsSeries(ema, true);
+      if(CopyBuffer(g_radarHandle[i], 0, 1, 1, ema) < 1) continue;
+      double cl = iClose(g_radarNames[i], PERIOD_CURRENT, 1);
+      if(cl <= 0) continue;
+      g_radarTrend[i] = (cl > ema[0]) ? 1 : -1;
+
+      g_radarCorr[i] = 0;
+      if(nOwn >= 50)
+        {
+         double other[];
+         ArraySetAsSeries(other, true);
+         if(CopyClose(g_radarNames[i], PERIOD_CURRENT, 1, 50, other) >= 50)
+            g_radarCorr[i] = Correlation(own, other, 50);
+        }
+     }
+  }
+//+------------------------------------------------------------------+
+double Correlation(const double &a[], const double &b[], const int n)
+  {
+   double sa = 0, sb = 0;
+   for(int i = 0; i < n; i++) { sa += a[i]; sb += b[i]; }
+   double ma = sa / n, mb = sb / n;
+   double cov = 0, va = 0, vb = 0;
+   for(int i = 0; i < n; i++)
+     {
+      double da = a[i] - ma;
+      double db = b[i] - mb;
+      cov += da * db;
+      va += da * da;
+      vb += db * db;
+     }
+   if(va <= 0 || vb <= 0) return(0);
+   return(cov / MathSqrt(va * vb));
+  }
+//+------------------------------------------------------------------+
+//| Метка крупного объёма: след крупного игрока в тиках              |
+//+------------------------------------------------------------------+
+void DrawBigTrade(const datetime &t[])
+  {
+   ObjectsDeleteAll(0, PFX + "BIG_");
+   if(!g_bigTrade || g_bigTradeTime == 0) return;
+   if(g_cluster.bars <= 0) return;
+   if(g_bigTradeTime < t[g_cluster.bars]) return;
+
+   string nm = PFX + "BIG_0";
+   ObjectCreate(0, nm, OBJ_TEXT, 0, g_bigTradeTime, g_bigTradePrice);
+   ObjectSetString(0, nm, OBJPROP_TEXT, "КРУПНЫЙ ОБЪЁМ");
+   ObjectSetInteger(0, nm, OBJPROP_COLOR, C'170,130,200');
+   ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 6);
+   ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_LOWER);
+   ObjectSetString(0, nm, OBJPROP_TOOLTIP,
+                   "Одна сделка (или пачка) в десятки раз больше средней — след крупного игрока. Смотрите, куда пошла цена после: туда и держится давление.");
+   ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+  }
+//+------------------------------------------------------------------+
 //| Алерты: подход, пробой, новый сигнал                             |
 //+------------------------------------------------------------------+
 void CheckAlerts(const int need, const double &h[], const double &l[], const double &c[])
@@ -1993,12 +2284,14 @@ void CheckAlerts(const int need, const double &h[], const double &l[], const dou
    if(g_breakAlert != "" && barTime != g_breakAlertBar)
      {
       Alert(g_breakAlert);
+      if(InpSounds) PlaySound("alert2.wav");
       g_breakAlertBar = barTime;
      }
 
    if(g_signalAlert != "" && barTime != g_signalAlertBar)
      {
       Alert(g_signalAlert);
+      if(InpSounds) PlaySound("alert.wav");
       g_signalAlertBar = barTime;
      }
 
@@ -2015,6 +2308,7 @@ void CheckAlerts(const int need, const double &h[], const double &l[], const dou
       Alert(StringFormat("%s: цена у уровня %s. Вероятность %s %.0f%%",
                          _Symbol, DoubleToString(g_levels[i].price, _Digits),
                          act, prob * 100.0));
+      if(InpSounds) PlaySound("ok.wav");
       g_approachAlertBar = barTime;
       break;
      }
