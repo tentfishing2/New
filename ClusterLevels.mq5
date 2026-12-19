@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "6.10"
+#property version   "6.11"
 #property indicator_chart_window
 #property indicator_plots 0
 
