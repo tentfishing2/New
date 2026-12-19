@@ -2107,6 +2107,7 @@ void DrawPlan(const double price)
          dir = isSup ? 1 : -1;
          if(lv.breakProb > 0.60)
            {
+            dir = isSup ? -1 : 1;
             double trigger = lp;
             entry = trigger;
             sl = trigger + (isSup ? 1.0 : -1.0) * g_atr * 0.9;
