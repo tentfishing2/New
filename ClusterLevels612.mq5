@@ -21,7 +21,7 @@
 //|   серый штриховой  - пробитый уровень (роли поменялись)          |
 //+------------------------------------------------------------------+
 #property copyright "Cluster Levels Pro"
-#property version   "6.12"
+#property version   "6.20"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -1935,6 +1935,291 @@ void UpdateNews()
      }
   }
 //+------------------------------------------------------------------+
+//| Торговый план: куда, сколько, когда (карточка слева сверху)      |
+//+------------------------------------------------------------------+
+double PlanLot(const double entry, const double sl, string &msg)
+  {
+   msg = "";
+   double balance = (InpDeposit > 0) ? InpDeposit : AccountInfoDouble(ACCOUNT_BALANCE);
+   double riskMoney = balance * InpRiskPercent / 100.0;
+   double tickSize = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   double tickValue = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
+   double slDist = MathAbs(entry - sl);
+   if(tickSize <= 0 || tickValue <= 0 || slDist <= 0)
+     {
+      msg = "лот: н/д (нет данных символа)";
+      return(0);
+     }
+   double lossPerLot = slDist / tickSize * tickValue;
+   if(lossPerLot <= 0)
+     {
+      msg = "лот: н/д";
+      return(0);
+     }
+   double lot = riskMoney / lossPerLot;
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   if(step > 0) lot = MathFloor(lot / step) * step;
+   if(lot < minLot)
+     {
+      msg = StringFormat("лот %.2f (минимальный; стоп широк — риск превысит %.1f%%, лучше подождать более близкий стоп)",
+                         minLot, InpRiskPercent);
+      return(minLot);
+     }
+   if(lot > maxLot) lot = maxLot;
+   msg = StringFormat("лот %.2f · риск %.1f%% ≈ %.0f %s",
+                      lot, InpRiskPercent, riskMoney,
+                      AccountInfoString(ACCOUNT_CURRENCY));
+   return(lot);
+  }
+//+------------------------------------------------------------------+
+double NextLevelPrice(const double fromPrice, const int dirUp)
+  {
+   double best = 0;
+   double bd = DBL_MAX;
+   for(int i = 0; i < g_levelCount; i++)
+     {
+      double lp = g_levels[i].price;
+      if(g_levels[i].isSlant)
+         lp = lp + g_levels[i].slope * (double)g_levels[i].anchorIdx;
+      if(dirUp == 1 && lp > fromPrice + Point() && lp - fromPrice < bd)
+        { bd = lp - fromPrice; best = lp; }
+      if(dirUp == -1 && lp < fromPrice - Point() && fromPrice - lp < bd)
+        { bd = fromPrice - lp; best = lp; }
+     }
+   return(best);
+  }
+//+------------------------------------------------------------------+
+void PlanLabel(const int line, const string text, const color col, const string tip = "")
+  {
+   string nm = PFX + "PLAN_L" + IntegerToString(line);
+   ObjectCreate(0, nm, OBJ_LABEL, 0, 0, 0);
+   ObjectSetInteger(0, nm, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, nm, OBJPROP_ANCHOR, ANCHOR_LEFT_UPPER);
+   ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, 10);
+   ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 102 + line * 17);
+   ObjectSetString(0, nm, OBJPROP_TEXT, text);
+   ObjectSetInteger(0, nm, OBJPROP_COLOR, col);
+   ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, 9);
+   ObjectSetString(0, nm, OBJPROP_FONT, "Segoe UI");
+   if(tip != "") ObjectSetString(0, nm, OBJPROP_TOOLTIP, WrapText(tip));
+   ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+  }
+//+------------------------------------------------------------------+
+void DrawPlan(const double price)
+  {
+   ObjectsDeleteAll(0, PFX + "PLAN_");
+   int ps = PeriodSeconds();
+   datetime bt = (datetime)SeriesInfoInteger(_Symbol, _Period, SERIES_LASTBAR_DATE);
+   double sp = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+
+   double dNorm = (g_cluster.totalVol > 0) ? g_cluster.delta / g_cluster.totalVol : 0;
+   int htfVote = 0;
+   int htfSum = 0;
+   int htfN = 0;
+   for(int i = 0; i < 4; i++)
+      if(g_htfUse[i] && g_htfTrend[i] != 0) { htfSum += g_htfTrend[i]; htfN++; }
+   if(htfN > 0) htfVote = (htfSum > 0) ? 1 : ((htfSum < 0) ? -1 : 0);
+   int structDir = 0;
+   bool structChoch = false;
+   if(g_structCount > 0)
+     {
+      structDir = g_structEvents[g_structCount - 1].dir;
+      structChoch = g_structEvents[g_structCount - 1].choch;
+     }
+   bool spreadOK = !(g_normSpread > 0 && sp > g_normSpread * 2.0);
+
+   int dir = 0;
+   double entry = 0, sl = 0, tp = 0;
+   string where = "", when = "", why = "", how = "";
+   int expBars = 0;
+   int score = 0;
+
+   if(g_newsLevel == 2)
+     {
+      PlanLabel(0, "ПЛАН СДЕЛКИ: НЕ ТОРГОВАТЬ", C'235,110,110',
+                "Важная новость рядом или только что вышла. За 30 минут до и 15 минут после новости спред расширяется, цена делает резкие выбросы в обе стороны — сигналы не работают.");
+      PlanLabel(1, "Куда: сделки запрещены на время новости", C'235,110,110',
+                "Календарь MT5 видит событие, поэтому план заблокирован. После окна новости план вернётся автоматически.");
+      PlanLabel(2, g_newsText, clrGold,
+                "Подробности события в экономическом календаре (вид снизу слева).");
+      PlanLabel(3, "Когда: через 15 минут после выхода новости", clrGold,
+                "Подождите, пока спред вернётся к норме, и торгуйте дальше по стрелкам и плану.");
+      return;
+     }
+
+   bool haveFresh = false;
+   if(g_signalCount > 0)
+     {
+      SSignal sg = g_signals[g_signalCount - 1];
+      long age = (long)(bt - sg.time);
+      if(age >= 0 && age < 2 * ps)
+        {
+         haveFresh = true;
+         dir = sg.dir;
+         entry = sg.price;
+         sl = sg.sl;
+         tp = sg.tp;
+         where = StringFormat("%s по рынку после закрытия бара @ %s",
+                              (dir == 1) ? "ПОКУПКА" : "ПРОДАЖА",
+                              DoubleToString(entry, _Digits));
+         when = StringFormat("сейчас · экспирация ~4 бара (%d мин)", 4 * ps / 60);
+         expBars = 4;
+        }
+      else if(age >= 0 && age < 4 * ps)
+        {
+         haveFresh = true;
+         dir = sg.dir;
+         entry = sg.price;
+         sl = sg.sl;
+         tp = sg.tp;
+         where = StringFormat("%s лимитом на возврате к %s",
+                              (dir == 1) ? "ПОКУПКА" : "ПРОДАЖА",
+                              DoubleToString(entry, _Digits));
+         when = StringFormat("если цена вернётся к %s в течение 2 баров, иначе ждать новую стрелку · экспирация ~4 бара (%d мин)",
+                             DoubleToString(entry, _Digits), 4 * ps / 60);
+         expBars = 4;
+        }
+     }
+
+   if(!haveFresh)
+     {
+      double bd = DBL_MAX;
+      int bi = -1;
+      for(int i = 0; i < g_levelCount; i++)
+        {
+         if(g_levels[i].broken) continue;
+         double lp = g_levels[i].price;
+         if(g_levels[i].isSlant)
+            lp = lp + g_levels[i].slope * (double)g_levels[i].anchorIdx;
+         double dd = MathAbs(price - lp);
+         if(dd < bd) { bd = dd; bi = i; }
+        }
+      if(bi >= 0 && bd < g_atr * 0.5)
+        {
+         SLevel lv = g_levels[bi];
+         double lp = lv.price;
+         if(lv.isSlant)
+            lp = lp + lv.slope * (double)lv.anchorIdx;
+         bool isSup = (lv.type == 1);
+         dir = isSup ? 1 : -1;
+         if(lv.breakProb > 0.60)
+           {
+            double trigger = lp;
+            entry = trigger;
+            sl = trigger + (isSup ? 1.0 : -1.0) * g_atr * 0.9;
+            double nxt = NextLevelPrice(trigger, isSup ? -1 : 1);
+            double risk0 = MathAbs(entry - sl);
+            tp = (nxt > 0 && MathAbs(nxt - trigger) > 1.5 * risk0)
+                 ? nxt : trigger + (isSup ? -1.0 : 1.0) * 2.0 * risk0;
+            where = StringFormat("%s на ПРОБОЙ %s: закрытие бара %s %s, вход на возврате к %s",
+                                 (dir == 1) ? "ПОКУПКА" : "ПРОДАЖА",
+                                 DoubleToString(trigger, _Digits),
+                                 (isSup) ? "ниже" : "выше",
+                                 DoubleToString(trigger, _Digits),
+                                 DoubleToString(trigger, _Digits));
+            when = StringFormat("после закрытия бара за уровнем · экспирация ~5 бара (%d мин)",
+                                5 * ps / 60);
+            expBars = 5;
+           }
+         else if(lv.strength > 0.50)
+           {
+            entry = lp + (isSup ? 1.0 : -1.0) * g_atr * 0.08;
+            sl = lp + (isSup ? -1.0 : 1.0) * g_atr * 0.8;
+            double nxt = NextLevelPrice(entry, isSup ? 1 : -1);
+            double risk0 = MathAbs(entry - sl);
+            tp = (nxt > 0 && MathAbs(nxt - entry) > 1.2 * risk0)
+                 ? nxt : entry + (isSup ? 1.0 : -1.0) * 2.0 * risk0;
+            where = StringFormat("%s лимитом от %s (%s, сила %.0f%%)",
+                                 (dir == 1) ? "ПОКУПКА" : "ПРОДАЖА",
+                                 DoubleToString(entry, _Digits),
+                                 (isSup) ? "поддержка" : "сопротивление",
+                                 lv.strength * 100);
+            when = StringFormat("когда цена дойдёт до уровня (~%d бар. ≈ %d мин) и покажет разворотный бар или золотую стрелку · экспирация ~4 бара (%d мин)",
+                                (int)MathCeil(bd / MathMax(g_atr * 0.3, Point())),
+                                (int)(MathCeil(bd / MathMax(g_atr * 0.3, Point())) * ps / 60),
+                                4 * ps / 60);
+            expBars = 4;
+           }
+         else
+            dir = 0;
+        }
+     }
+
+   if(dir != 0)
+     {
+      string lotMsg = "";
+      PlanLot(entry, sl, lotMsg);
+      how = lotMsg;
+      if(htfVote == dir)      { score++; why += "старшие ТФ за · "; }
+      else if(htfVote != 0)   { why += "старшие ТФ против · "; }
+      if(dNorm * dir > 0.08)  { score++; why += "дельта за · "; }
+      else                    { why += "дельта не подтверждает · "; }
+      if(structDir == dir)    { score++; why += StringFormat("структура за (%s) · ", structChoch ? "CHoCH" : "BOS"); }
+      if(g_liquidOK)          { score++; }
+      else                    { why += "низкая ликвидность · "; }
+      if(spreadOK)            { score++; }
+      else                    { why += "спред высокий · "; }
+      if(g_newsLevel == 0)    { score++; }
+      string grade = (score >= 5) ? "A" : ((score >= 3) ? "B" : "C");
+      color dc = (dir == 1) ? InpColorBull : InpColorBear;
+      PlanLabel(0, StringFormat("ПЛАН СДЕЛКИ · качество %s", grade), dc,
+                "Качество = сколько факторов совпало (старшие ТФ, дельта, структура, ликвидность, спред, новости). A — 5-6 факторов, торгуйте уверенно. B — 3-4, входите меньшим объёмом. C — меньше 3, лучше пропустить.");
+      PlanLabel(1, "Куда: " + where, dc,
+                "Точка входа. «По рынку» — вход сразу после закрытия сигнального бара. «Лимитом» — выставьте ордер на указанной цене и дождитесь, пока цена придёт к ней сама.");
+      PlanLabel(2, "Объём: " + how, clrSilver,
+                "Лот рассчитан так, чтобы при срабатывании стопа вы потеряли не больше заданного процента депозита (параметр «Риск на сделку»).");
+      PlanLabel(3, StringFormat("Защита: стоп %s · цель %s · R:R 1:%.1f",
+                                DoubleToString(sl, _Digits),
+                                DoubleToString(tp, _Digits),
+                                MathAbs(tp - entry) / MathMax(MathAbs(entry - sl), Point())),
+                clrSilver,
+                "Стоп — за уровень/экстремум, цель — ближайший следующий уровень. Если R:R ниже 1:1.5, сделка математически невыгодна.");
+      PlanLabel(4, "Когда: " + when, clrGold,
+                "Момент входа и время жизни сделки. Для бинарных опционов экспирация = указанные бары; для форекса — держите позицию до стопа или цели.");
+      PlanLabel(5, "Почему: " + why, clrSilver,
+                "Факторы, на которых построен план. Чем больше «за», тем выше качество.");
+     }
+   else
+     {
+      double bd2 = DBL_MAX;
+      double np2 = 0;
+      for(int i = 0; i < g_levelCount; i++)
+        {
+         if(g_levels[i].broken) continue;
+         double lp = g_levels[i].price;
+         if(g_levels[i].isSlant)
+            lp = lp + g_levels[i].slope * (double)g_levels[i].anchorIdx;
+         if(g_levels[i].strength < 0.5 && g_levels[i].breakProb < 0.6) continue;
+         double dd = MathAbs(price - lp);
+         if(dd < bd2) { bd2 = dd; np2 = lp; }
+        }
+      int barsW = (int)MathCeil(bd2 / MathMax(g_atr * 0.3, Point()));
+      PlanLabel(0, "ПЛАН СДЕЛКИ: ВЫЖДАТЬ", clrGold,
+               "Сейчас нет подтверждённого входа: цена в середине зоны, свежих стрелок нет. Ждать — тоже позиция: вход без плана и есть главная ошибка.");
+      PlanLabel(1, "Куда: ждите стрелку или подход к уровню", clrSilver,
+                "Стрелки появляются у уровней и границ зоны стоимости. Чем ближе цена к уровню, тем выше шанс сигнала.");
+      if(np2 > 0)
+         PlanLabel(2, StringFormat("Когда: цена идёт к %s (≈%d бар. ≈ %d мин)",
+                                   DoubleToString(np2, _Digits), barsW, barsW * ps / 60),
+                   clrGold,
+                   "Расчётное время хода до ближайшего сильного уровня. Там и будет разворотная зона — готовьтесь заранее.");
+      else
+         PlanLabel(2, "Когда: сильных уровней рядом нет", clrSilver,
+                   "Двигайтесь на старшем таймфрейме или дождитесь формирования новых уровней.");
+      PlanLabel(3, StringFormat("Объём: %s", (spreadOK ? "обычный" : "спред высокий — не скальпить")),
+                (spreadOK ? clrSilver : C'225,150,110'),
+                "При высоком спреде быстрые сделки убыточны: вход должен перекрыть и спред.");
+      PlanLabel(4, "Почему: " + (g_newsLevel == 1
+                                 ? "рядом новость средней важности"
+                                 : "нет подтверждённого сигнала · цена вне зон"),
+                clrSilver,
+                "План появится автоматически, как только совпадут факторы: стрелка + уровень + дельта.");
+     }
+  }
+//+------------------------------------------------------------------+
 //| Блок решений: режим, цель, выдержка, экспирация (снизу слева)    |
 //+------------------------------------------------------------------+
 void DrawAdvice(const double price)
@@ -2095,6 +2380,8 @@ void DrawAdvice(const double price)
    else
       AdvLabel(7, "Стрелки на истории: пока недостаточно сигналов", clrGray,
                "Как только на графике наберётся несколько отработанных стрелок, здесь появится их статистика: доля дошедших до цели и среднее соотношение риск/прибыль.");
+
+   DrawPlan(price);
   }
 //+------------------------------------------------------------------+
 void AdvLabel(const int line, const string text, const color col, const string tip = "")
